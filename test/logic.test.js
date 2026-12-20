@@ -43,7 +43,7 @@ test("hedef kilo planı", () => {
 });
 test("gram değişince değerler oranlanır", () => {
   const it = { name: "x", grams: 100, kcal: 200, protein: 10, carbs: 20, fat: 5 };
-  assert.deepEqual(L.scaleItem(it, 150), { name: "x", grams: 150, kcal: 300, protein: 15, carbs: 30, fat: 7.5 });
+  assert.deepEqual(L.scaleItem(it, 150), { name: "x", grams: 150, kcal: 300, protein: 15, carbs: 30, fat: 7.5, fiber: 0 });
   assert.equal(L.scaleItem(it, 0), it);
   assert.equal(L.scaleItem(it, NaN), it);
 });
@@ -68,7 +68,10 @@ test("arama Türkçe karakter olmadan da bulur", () => {
   assert.ok(L.searchFoods(FOODS, "IZGARA").length > 3);
 });
 test("besin listesi kendi içinde tutarlı", () => {
+  assert.equal(new Set(FOODS.map((f) => f.name)).size, FOODS.length);
   for (const f of FOODS) {
+    if (["Bira", "Şarap", "Rakı"].includes(f.name)) continue; // kalorinin çoğu alkolden gelir
+    assert.ok(f.fiber <= f.carbs, f.name);
     const est = f.protein * 4 + f.carbs * 4 + f.fat * 9;
     assert.ok(Math.abs(est - f.kcal) <= Math.max(12, f.kcal * 0.18), `${f.name}: ${est} / ${f.kcal}`);
   }

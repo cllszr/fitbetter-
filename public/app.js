@@ -1,48 +1,17 @@
 import * as L from "./logic.js";
 import { FOODS } from "./foods.js";
 import { pickMeals } from "./meals.js";
+import { ACTIVITIES, PLAN_SLOTS, burnedKcal, dayBurn, fromProduct, makePlan, remindersIcs, swapMeal, validBarcode } from "./plan.js";
+import { calorieChart, lineChart } from "./charts.js";
+import { MEASURES, REMINDERS, activityCard, aiCard, challengesView, measuresView, planView, remindersCard, shoppingText } from "./extras.js";
+import { $, $$, Html, bar, clock, day, fmt, h, icon, n0, option, seg, uid } from "./ui.js";
 
-/* ---------- Yardımcılar ---------- */
-const $ = (s, el = document) => el.querySelector(s);
-const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-class Html extends String {}
-/** Şablona konan her değer otomatik kaçırılır; yalnızca h`` çıktısı ham geçer. */
-function h(parts, ...vals) {
-  const one = (v) =>
-    v instanceof Html ? String(v)
-      : Array.isArray(v) ? v.map(one).join("")
-      : v == null || v === false ? ""
-      : String(v).replace(/[&<>"']/g, (c) => ESC[c]);
-  return new Html(parts.reduce((out, p, i) => out + one(vals[i - 1]) + p));
-}
-const ICONS = {
-  today: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  chart: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  minus: '<path d="M5 12h14"/>',
-  chat: '<path d="M4 5h16v11H9l-5 4z"/>',
-  gear: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
-  left: '<path d="m15 5-7 7 7 7"/>',
-  right: '<path d="m9 5 7 7-7 7"/>',
-  close: '<path d="M6 6l12 12M18 6 6 18"/>',
-  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
-  cam: '<path d="M4 8h4l2-3h4l2 3h4v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
-  send: '<path d="M4 12h15M13 6l6 6-6 6"/>',
-};
-const icon = (n) => new Html(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`);
-const nf = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 });
-const nf1 = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 1 });
-const n0 = (v) => nf.format(Math.round(v) || 0);
-const fmt = (v) => String(Math.round((v || 0) * 10) / 10).replace(".", ",");
-const day = (key, opt) => L.parseKey(key).toLocaleDateString("tr-TR", opt);
-const clock = (d = new Date()) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const byTime = (a, b) => (a.date + a.time).localeCompare(b.date + b.time);
 
 /* ---------- Veri (yalnızca bu cihazda) ---------- */
 const KEY = "fitbetter";
-const empty = () => ({ profile: null, targets: null, meals: [], water: {}, cup: 200, waterGoal: 2000, weights: [], fastHours: 0, chat: [] });
+const empty = () => ({ profile: null, targets: null, meals: [], water: {}, cup: 200, waterGoal: 2000, weights: [], fastHours: 0, chat: [],
+  activities: [], addBurn: false, measures: [], challenges: {}, plan: null, shopped: [] });
 let state = load();
 
 function load() {
@@ -56,7 +25,11 @@ function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
   } catch {
-    toast("Cihazda yer kalmadı. Ayarlar'dan yedek al.");
+    // Yer dolduysa en eski öğünlerin küçük fotoğraflarını bırak, kayıtları koru.
+    const old = state.meals.filter((m) => m.thumb);
+    if (!old.length) return toast("Cihazda yer kalmadı. Ayarlar'dan yedek al.");
+    for (const m of old.slice(0, Math.ceil(old.length / 2))) delete m.thumb;
+    save();
   }
 }
 // Uygulama iki sekmede açıksa birbirlerinin kaydını ezmesinler.
@@ -70,7 +43,43 @@ addEventListener("storage", (e) => {
 let view = "bugun";
 let date = L.dateKey();
 let aiOn = false;
-let hasServer = false; // GitHub Pages gibi sunucusuz yayında false kalır
+let serverAi = false; // Uygulama kendi sunucusunda ve anahtarı .env içindeyse true
+let planDay = 0;
+let progressTab = "ozet";
+let range = 7;
+let measureKey = "bel";
+
+/* Cihaza kaydedilen kişisel API anahtarı; yedeğe girmesin diye ayrı durur. */
+const AI_KEY = "fitbetter-ai";
+let myAi = null;
+try { myAi = JSON.parse(localStorage.getItem(AI_KEY)); } catch { /* bozuk kayıt: anahtar yok say */ }
+const refreshAi = () => { aiOn = serverAi || Boolean(myAi?.key); };
+refreshAi();
+
+const lib = (name) => import(`./lib/${name}.js`).catch(() => { throw new Error("Gerekli dosya indirilemedi. İnternet bağlantını kontrol et."); });
+
+/** Yapay zekâ isteği: varsa sunucudan, yoksa cihazdaki anahtarla. kind: analyze | suggest | coach */
+async function callAi(kind, body, signal, onText) {
+  if (!serverAi && myAi) return (await lib("browser-ai")).connect(myAi)[kind](body, signal, onText);
+  const res = await post(`api/${kind}`, body, signal);
+  if (kind !== "coach") return res.json();
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) throw new Error("Bağlantı kesildi. Tekrar sor.");
+    const lines = (buf + chunk.value).split("\n");
+    buf = lines.pop();
+    for (const msg of lines.map((l) => JSON.parse(l))) {
+      if (msg.error) throw new Error(msg.error);
+      if (msg.t) onText(msg.t);
+      if (msg.done) return;
+    }
+  }
+}
+
+/** O günün hedefi; ayar açıksa yakılan kalori eklenir. */
+const dayTargets = (d) => (state.addBurn ? L.withBurn(state.targets, dayBurn(state.activities, d)) : state.targets);
 let ideaPage = 0; // "Başka öner" ile artar
 let picks = [];
 let pending = null; // Koça sorulmuş, yanıtı süren soru: { q, ctl }
@@ -98,8 +107,8 @@ async function post(url, body, signal) {
 }
 
 /* ---------- Ekranlar ---------- */
-const TABS = [["bugun", "Bugün", "today"], ["ilerleme", "İlerleme", "chart"], ["ekle", "Ekle", "plus"], ["koc", "Koç", "chat"], ["ayarlar", "Ayarlar", "gear"]];
-const VIEWS = { bugun: todayView, ilerleme: progressView, koc: coachView, ayarlar: settingsView };
+const TABS = [["bugun", "Bugün", "today"], ["plan", "Plan", "plan"], ["ekle", "Ekle", "plus"], ["ilerleme", "İlerleme", "chart"], ["koc", "Koç", "chat"]];
+const VIEWS = { bugun: todayView, plan: () => planView(state, planDay), ilerleme: progressView, koc: coachView, ayarlar: settingsView };
 
 function render() {
   const ready = Boolean(state.profile);
@@ -109,8 +118,6 @@ function render() {
   $("#view").innerHTML = ready ? VIEWS[view]() : onboardingView();
   tick();
 }
-
-const option = (v, label, cur) => h`<option value="${v}" ${v === cur && "selected"}>${label}</option>`;
 
 function profileFields(p) {
   return h`
@@ -168,7 +175,7 @@ function onboardingView() {
 }
 
 function todayView() {
-  const t = state.targets, sum = L.dayTotals(state.meals, date), left = t.kcal - sum.kcal;
+  const t = dayTargets(date), sum = L.dayTotals(state.meals, date), left = t.kcal - sum.kcal;
   const C = 2 * Math.PI * 92, part = Math.min(1, sum.kcal / t.kcal);
   const isToday = date === L.dateKey();
   const meals = state.meals.filter((m) => m.date === date);
@@ -182,6 +189,7 @@ function todayView() {
       <button class="icon" data-act="prev" aria-label="Önceki gün">${icon("left")}</button>
       <h1>${isToday ? "Bugün" : day(date, { day: "numeric", month: "long", weekday: "long" })}</h1>
       <button class="icon" data-act="next" aria-label="Sonraki gün" ${isToday && "disabled"}>${icon("right")}</button>
+      <button class="icon" data-nav="ayarlar" aria-label="Ayarlar">${icon("gear")}</button>
     </header>
     <div class="stack">
       <section class="card hero" aria-label="Kalori özeti">
@@ -192,7 +200,8 @@ function todayView() {
       </section>
       <section class="card macros" aria-label="Makrolar">${L.MACROS.map(({ key, label }) => h`<div>
         <div class="row between small"><span><i class="dot" style="background:var(--${key})"></i>${label}</span><span class="num">${n0(sum[key])} / ${n0(t[key])} g</span></div>
-        <div class="bar"><i style="width:${Math.min(100, (sum[key] / t[key]) * 100)}%;background:var(--${key})"></i></div></div>`)}</section>
+        <div class="bar"><i style="width:${Math.min(100, (sum[key] / t[key]) * 100)}%;background:var(--${key})"></i></div></div>`)}
+        <div><div class="row between small"><span>Lif</span><span class="num">${n0(sum.fiber)} / ${n0(L.fiberGoal(t.kcal))} g</span></div>${bar(sum.fiber / L.fiberGoal(t.kcal), "muted")}</div></section>
     </div>
     <div class="stack">
       <section class="card stack"><div class="row between"><h2>Öğünler</h2><button class="btn" data-nav="ekle">Öğün ekle</button></div>
@@ -203,6 +212,7 @@ function todayView() {
         <div class="row"><button class="icon" data-act="water-" aria-label="${state.cup} ml azalt" ${!water && "disabled"}>${icon("minus")}</button>
         <button class="btn num" data-act="water+">+${state.cup} ml</button></div></div>
         <div class="bar"><i style="width:${Math.min(100, (water / state.waterGoal) * 100)}%;background:var(--water)"></i></div></section>
+      ${activityCard(state, date)}
       ${isToday && state.fastHours > 0 && h`<section class="card stack"><div class="row between"><h2>Son öğünden beri</h2><strong class="num" id="fast-time"></strong></div>
         <div class="bar"><i id="fast-bar" style="background:var(--brand-text);width:0"></i></div><p class="small muted" id="fast-note"></p></section>`}
     </div></div>`;
@@ -212,7 +222,7 @@ const PLAN_TEXT = { ver: "kilo verme", koru: "kilo koruma", al: "kilo alma" };
 /** Hedef kiloya göre kendiliğinden gelen öğün önerileri (yapay zekâ kullanmaz). */
 function ideasCard() {
   const p = state.profile, todayMeals = state.meals.filter((m) => m.date === L.dateKey());
-  const r = pickMeals({ profile: p, targets: state.targets, todayMeals, hour: new Date().getHours(), page: ideaPage });
+  const r = pickMeals({ profile: p, targets: dayTargets(L.dateKey()), todayMeals, hour: new Date().getHours(), page: ideaPage });
   picks = r.meals;
   const check = r.limits.unknown.length ? `Şunu hazır öğünlerde süzemiyoruz: ${r.limits.unknown.join(", ")}. İçindekileri kontrol et.`
     : p.allergies ? "Alerjin için içindekileri kendin de kontrol et." : "";
@@ -248,71 +258,7 @@ function tick() {
 }
 setInterval(tick, 30_000);
 
-/* ---------- Grafikler ---------- */
-// Dar ekranda çizim alanı da daralır ki yazılar küçülmesin.
-let W = 560;
-const H = 220, PAD = { l: 50, r: 12, t: 24, b: 28 };
-
-function frame(max, min, ticks, body) {
-  const y = (v) => PAD.t + (H - PAD.t - PAD.b) * (1 - (v - min) / (max - min));
-  return h`<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="group">
-    ${ticks.map((t) => h`<line class="grid" x1="${PAD.l}" x2="${W - PAD.r}" y1="${y(t)}" y2="${y(t)}"/><text x="${PAD.l - 8}" y="${y(t) + 5}" text-anchor="end">${nf1.format(t)}</text>`)}
-    ${body(y)}</svg><div class="tip" hidden></div></div>`;
-}
-const hit = (x, w, tipY, label) =>
-  h`<rect class="hit" x="${x}" y="${PAD.t}" width="${w}" height="${H - PAD.t - PAD.b}" tabindex="0" role="img" aria-label="${label}" data-tip="${label}" data-x="${x + w / 2}" data-y="${tipY}"/>`;
-const tableView = (heads, rows) => h`<details><summary class="small">Tablo olarak göster</summary><table>
-  <thead><tr>${heads.map((c) => h`<th scope="col">${c}</th>`)}</tr></thead>
-  <tbody>${rows.map((r) => h`<tr>${r.map((c) => h`<td>${c}</td>`)}</tr>`)}</tbody></table></details>`;
-
-function calorieChart() {
-  const days = Array.from({ length: 7 }, (_, i) => L.shiftDay(L.dateKey(), i - 6));
-  const vals = days.map((d) => L.dayTotals(state.meals, d).kcal), goal = state.targets.kcal;
-  const top = Math.max(goal, ...vals) * 1.05;
-  const step = [500, 1000, 2000, 5000].find((s) => top / s <= 5) ?? 10000;
-  const max = Math.ceil(top / step) * step;
-  const ticks = Array.from({ length: max / step + 1 }, (_, i) => i * step);
-  const slot = (W - PAD.l - PAD.r) / 7, bw = 24;
-  const label = (i) => `${day(days[i], { day: "numeric", month: "short" })}: ${vals[i] ? n0(vals[i]) + " kcal" : "kayıt yok"}`;
-  const column = (v, i, y) => {
-    const x = PAD.l + slot * i + (slot - bw) / 2, r = Math.min(4, y(0) - y(v));
-    return h`${v > 0 && h`<path class="mark" d="M${x} ${y(0)}V${y(v) + r}q0 ${-r} ${r} ${-r}h${bw - 2 * r}q${r} 0 ${r} ${r}V${y(0)}z"/>`}
-      <text x="${x + bw / 2}" y="${H - 6}" text-anchor="middle">${day(days[i], { weekday: "short" })}</text>`;
-  };
-  return h`${frame(max, 0, ticks, (y) => h`${vals.map((v, i) => column(v, i, y))}
-      <line class="ref" x1="${PAD.l}" x2="${W - PAD.r}" y1="${y(goal)}" y2="${y(goal)}"/>
-      ${vals.map((v, i) => hit(PAD.l + slot * i, slot, y(v), label(i)))}`)}
-    <p class="small muted">Kesikli çizgi: günlük hedef, ${n0(goal)} kcal</p>
-    ${tableView(["Gün", "kcal"], days.map((d, i) => [day(d, { day: "numeric", month: "long" }), vals[i] ? n0(vals[i]) : "kayıt yok"]))}`;
-}
-
-function weightChart() {
-  const ws = state.weights.slice(-60);
-  if (ws.length < 2) return h`<p class="muted">Grafik için en az iki farklı günde kilo kaydet.</p>`;
-  const target = state.profile.targetWeight;
-  const kg = ws.map((w) => w.kg), lo = Math.min(...kg, target ?? Infinity), hi = Math.max(...kg, target ?? -Infinity);
-  const step = [1, 2, 5, 10, 20, 50].find((s) => (hi - lo) / s <= 3) ?? 100;
-  const min = Math.floor((lo - 0.3) / step) * step, max = Math.ceil((hi + 0.3) / step) * step;
-  const ticks = Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => min + i * step);
-  const t0 = +L.parseKey(ws[0].date), t1 = +L.parseKey(ws.at(-1).date), x0 = PAD.l + 24, x1 = W - PAD.r - 30;
-  const xs = ws.map((w) => x0 + ((+L.parseKey(w.date) - t0) / (t1 - t0)) * (x1 - x0));
-  const short = (k) => day(k, { day: "numeric", month: "short" });
-  const hitAt = (x, i, y) => {
-    const a = i ? (xs[i - 1] + x) / 2 : x - 12, b = i < xs.length - 1 ? (x + xs[i + 1]) / 2 : x + 12;
-    return hit(a, b - a, y(kg[i]), `${short(ws[i].date)}: ${nf1.format(kg[i])} kg`);
-  };
-  return h`${frame(max, min, ticks, (y) => h`
-      ${target && h`<line class="ref" x1="${PAD.l}" x2="${W - PAD.r}" y1="${y(target)}" y2="${y(target)}"/>`}
-      <path class="line" d="${xs.map((x, i) => `${i ? "L" : "M"}${x} ${y(kg[i])}`).join("")}"/>
-      ${xs.map((x, i) => (ws.length <= 14 || i === xs.length - 1) && h`<circle class="pt" r="5" cx="${x}" cy="${y(kg[i])}"/>`)}
-      <text x="${xs.at(-1)}" y="${y(kg.at(-1)) - 11}" text-anchor="middle">${nf1.format(kg.at(-1))}</text>
-      <text x="${x0}" y="${H - 6}" text-anchor="middle">${short(ws[0].date)}</text>
-      <text x="${x1}" y="${H - 6}" text-anchor="middle">${short(ws.at(-1).date)}</text>
-      ${xs.map((x, i) => hitAt(x, i, y))}`)}
-    ${target && h`<p class="small muted">Kesikli çizgi: hedef kilo, ${fmt(target)} kg</p>`}
-    ${tableView(["Gün", "kg"], ws.toReversed().map((w) => [day(w.date, { day: "numeric", month: "long", year: "numeric" }), nf1.format(w.kg)]))}`;
-}
-
+/* ---------- İlerleme ---------- */
 function planCard() {
   const p = state.profile, plan = L.weightPlan(p, state.targets.kcal);
   if (!plan) return h`<section class="card row between"><p class="grow">Hedef kilonu ekle, kalorin ve önerilerin ona göre ayarlansın.</p><button class="btn citrus" data-nav="ayarlar">Ekle</button></section>`;
@@ -326,24 +272,26 @@ function planCard() {
     <p>${text}</p></section>`;
 }
 
-function progressView() {
-  W = innerWidth < 600 ? 330 : 560;
-  const week = Array.from({ length: 7 }, (_, i) => L.dayTotals(state.meals, L.shiftDay(L.dateKey(), -i))).filter((t) => t.kcal > 0);
-  const avg = (k) => (week.length ? n0(week.reduce((s, t) => s + t[k], 0) / week.length) : "–");
+function summaryView() {
+  const days = Array.from({ length: range }, (_, i) => L.dayTotals(state.meals, L.shiftDay(L.dateKey(), -i))).filter((t) => t.kcal > 0);
+  const avg = (k) => (days.length ? n0(days.reduce((s, t) => s + t[k], 0) / days.length) : "–");
   const todayKg = state.weights.find((w) => w.date === L.dateKey())?.kg;
-  return h`<div class="page"><h1>İlerleme</h1>
-    <section class="card stats" aria-label="Son 7 günün özeti">
-      <div><strong class="num">${L.streak(state.meals)}</strong><span class="small muted">gün üst üste kayıt</span></div>
-      <div><strong class="num">${avg("kcal")}</strong><span class="small muted">ortalama kcal</span></div>
-      <div><strong class="num">${avg("protein")}</strong><span class="small muted">ortalama protein (g)</span></div></section>
-    ${planCard()}
-    <section class="card stack"><h2>Son 7 gün (kcal)</h2>${calorieChart()}</section>
-    <section class="card stack"><h2>Kilo (kg)</h2>${weightChart()}
+  return h`${planCard()}
+    <section class="card stack"><div class="row between"><h2>Kalori</h2><div class="grow" style="max-width:190px">${seg("range", [[7, "7 gün"], [30, "30 gün"]], range)}</div></div>
+      <div class="stats"><div><strong class="num">${L.streak(state.meals)}</strong><span class="small muted">gün üst üste kayıt</span></div>
+        <div><strong class="num">${avg("kcal")}</strong><span class="small muted">ortalama kcal</span></div>
+        <div><strong class="num">${avg("protein")}</strong><span class="small muted">ortalama protein (g)</span></div></div>
+      ${calorieChart(state, range)}</section>
+    <section class="card stack"><h2>Kilo (kg)</h2>${lineChart({ points: state.weights.map((w) => ({ date: w.date, v: w.kg })), unit: "kg", target: state.profile.targetWeight })}
       <form class="row end" data-form="weight"><label class="grow">Bugünkü kilo<input name="kg" inputmode="decimal" required value="${todayKg && fmt(todayKg)}"></label>
-        <button class="btn primary">Kaydet</button></form></section></div>`;
+        <button class="btn primary">Kaydet</button></form></section>`;
+}
+function progressView() {
+  const body = { ozet: summaryView, olcu: () => measuresView(state, measureKey), hedef: () => challengesView(state) }[progressTab]();
+  return h`<div class="page"><h1>İlerleme</h1>${seg("ptab", [["ozet", "Özet"], ["olcu", "Ölçüler"], ["hedef", "Meydan oku"]], progressTab)}${body}</div>`;
 }
 
-const aiNotice = () => h`<div class="notice"><b>Yapay zekâ kapalı.</b> ${hasServer ? "Proje klasöründeki .env dosyasına API anahtarını ekleyip uygulamayı yeniden başlat." : "Bu web sürümünde fotoğraf analizi ve koç yok."} Öğünlerini listeden arayarak ekleyebilirsin.</div>`;
+const aiNotice = () => h`<div class="notice stack"><p><b>Yapay zekâ kapalı.</b> Açmak için kendi API anahtarını ekle. Listeden ve barkodla öğün eklemek anahtarsız çalışır.</p><button class="btn citrus" data-nav="ayarlar" data-goto="ai-card">Anahtar ekle</button></div>`;
 
 function coachView() {
   const prompts = ["Bugün nasıl gidiyorum?", "Akşam ne yesem?", "Proteini nasıl artırırım?"];
@@ -359,23 +307,26 @@ function coachView() {
 
 function settingsView() {
   const t = state.targets;
-  return h`<div class="page"><h1>Ayarlar</h1>${!aiOn && aiNotice()}
+  return h`<div class="page"><h1>Ayarlar</h1>${!serverAi && aiCard(myAi)}
     <form class="card stack" data-form="targets"><h2>Günlük hedef</h2>
       <div class="two"><label>Kalori (kcal)<input name="kcal" inputmode="numeric" required value="${t.kcal}"></label>
         <label>Protein (g)<input name="protein" inputmode="numeric" required value="${t.protein}"></label></div>
       <p class="small muted">Yağ (${t.fat} g) ve karbonhidrat (${t.carbs} g) kalan kaloriden hesaplanır.</p>
       <p class="error" role="alert" hidden></p><button class="btn primary">Hedefi kaydet</button></form>
-    <form class="card stack" data-form="habits"><h2>Su ve oruç</h2>
+    <form class="card stack" data-form="habits"><h2>Su, oruç ve hareket</h2>
       <div class="two"><label>Bardak (ml)<input name="cup" inputmode="numeric" required value="${state.cup}"></label>
         <label>Su hedefi (ml)<input name="waterGoal" inputmode="numeric" required value="${state.waterGoal}"></label></div>
       ${state.profile.pregnant ? h`<p class="small muted">Hamilelik ve emzirme döneminde oruç sayacı kapalıdır.</p>`
         : h`<label>Aralıklı oruç<select name="fastHours">${option(0, "Kapalı", state.fastHours)}${[12, 14, 16].map((v) => option(v, `${v} saat`, state.fastHours))}</select></label>
           <p class="small muted">Sayaç son öğününle başlar. Diyabetin, ilaç kullanımın veya yeme bozukluğu geçmişin varsa önce doktoruna danış.</p>`}
+      <div class="check"><input type="checkbox" name="addBurn" id="burn" ${state.addBurn && "checked"}><label for="burn">Yaktığım kaloriyi günlük hedefe ekle</label></div>
+      <p class="small muted">Hareket düzeyin zaten sporu kapsıyorsa kapalı bırak, yoksa iki kez sayılır. Açacaksan hareket düzeyini "Az" seç.</p>
       <p class="error" role="alert" hidden></p><button class="btn primary">Kaydet</button></form>
     <form class="card stack" data-form="profile"><h2>Profil</h2>${profileFields(state.profile)}<button class="btn primary">Kaydet ve hedefi yeniden hesapla</button></form>
+    ${remindersCard()}
     <section class="card stack"><h2>Verilerim</h2>
       <p class="small muted">Kayıtların yalnızca bu tarayıcıda durur. Tarayıcı verilerini silersen kaybolur, bu yüzden ara sıra yedek al.</p>
-      <p class="small muted">Yapay zekâyı kullandığında fotoğrafın, yazdıkların ve günlük özetin Anthropic'e gönderilir. Sesle girişte konuşmanı tarayıcının kendi ses servisi yazıya çevirir.</p>
+      <p class="small muted">Yapay zekâyı kullandığında fotoğrafın, yazdıkların ve günlük özetin Anthropic'e gönderilir. Sesle girişte konuşmanı tarayıcının kendi ses servisi yazıya çevirir. Barkod aradığında yalnızca barkod numarası Open Food Facts'e gider.</p>
       <div class="row wrap"><button class="btn" data-act="export">Yedek indir</button><button class="btn" data-act="import">Yedek yükle</button><button class="btn danger" data-act="wipe">Tüm verileri sil</button></div>
       <input type="file" id="import-file" accept="application/json,.json" hidden></section></div>`;
 }
@@ -404,6 +355,7 @@ sheet.addEventListener("close", () => {
   if (sheet.open) return; // olay gecikmeli gelir; bu arada yeniden açılmış olabilir
   request?.abort();
   recog?.abort();
+  stopCam();
   request = draft = null;
   sheet.innerHTML = "";
 });
@@ -412,8 +364,10 @@ const sheetHead = (title) => h`<div class="row between"><h2 id="sheet-title">${t
 const draftError = () => draft.error && h`<p class="error" role="alert">${draft.error}</p>`;
 
 function drawSheet() {
-  const body = { input: inputStep, busy: busyStep, review: reviewStep, ideas: ideasStep }[draft.step];
+  const body = { input: inputStep, busy: busyStep, review: reviewStep, ideas: ideasStep, activity: activityStep }[draft.step];
+  stopCam();
   sheet.innerHTML = h`<div class="sheet">${body()}</div>`;
+  if (draft.step === "activity") drawBurn();
   if (draft.step === "review") drawSum();
   if (draft.step === "input" && draft.tab === "ara") drawFoods("");
 }
@@ -422,8 +376,8 @@ const busyStep = () => h`${sheetHead(draft.busyTitle)}<div class="busy"><div cla
 
 function inputStep() {
   const tab = (id, label) => h`<button data-tab="${id}" aria-pressed="${String(draft.tab === id)}">${label}</button>`;
-  const body = draft.tab === "ara" ? listTab : !aiOn ? aiNotice : draft.tab === "foto" ? photoTab : describeTab;
-  return h`${sheetHead("Öğün ekle")}<div class="seg">${tab("foto", "Fotoğraf")}${tab("anlat", "Anlat")}${tab("ara", "Listeden")}</div>${draftError()}${body()}`;
+  const body = draft.tab === "ara" ? listTab : draft.tab === "barkod" ? barcodeTab : !aiOn ? aiNotice : draft.tab === "foto" ? photoTab : describeTab;
+  return h`${sheetHead("Öğün ekle")}<div class="seg">${tab("foto", "Fotoğraf")}${tab("anlat", "Anlat")}${tab("barkod", "Barkod")}${tab("ara", "Listeden")}</div>${draftError()}${body()}`;
 }
 function photoTab() {
   const { image, text } = draft;
@@ -440,6 +394,88 @@ const listTab = () => h`
   <label>Besin ara<input id="food-q" type="search" autocomplete="off" placeholder="Örn. mercimek çorbası"></label><div id="food-list" class="stack"></div>
   <button class="btn wide" data-act="blank">Kendi değerlerini gir</button>`;
 
+const barcodeTab = () => h`
+  <div class="scan" hidden><video id="cam" playsinline muted></video><i></i></div>
+  <button class="btn primary wide" data-act="scan">Kamerayla tara</button>
+  <form class="row end" data-form="barcode"><label class="grow">Barkod numarası<input name="code" inputmode="numeric" autocomplete="off" maxlength="14" required value="${draft.code}"></label><button class="btn">Bul</button></form>
+  <p class="small muted">Ürün bilgileri gönüllülerin hazırladığı Open Food Facts'ten gelir. Ambalajdaki değerlerle karşılaştır.</p>`;
+
+let cam = null;
+function stopCam() {
+  cam?.stream.getTracks().forEach((t) => t.stop());
+  cam = null;
+}
+async function scan() {
+  const mine = draft;
+  const fails = (msg) => { if (draft === mine) { mine.error = msg; drawSheet(); } };
+  if (!navigator.mediaDevices?.getUserMedia) return fails("Bu tarayıcı kamerayı açamıyor. Numarayı elle yaz.");
+  let stream, read;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } } });
+    read = await (await lib("barcode")).createReader();
+  } catch (e) {
+    stream?.getTracks().forEach((t) => t.stop());
+    return fails(e.name === "NotAllowedError" ? "Kamera izni verilmedi. Numarayı elle yazabilirsin." : stream ? e.message : "Kamera açılamadı. Numarayı elle yaz.");
+  }
+  const video = $("#cam");
+  if (draft !== mine || !video || cam) return stream.getTracks().forEach((t) => t.stop());
+  const me = (cam = { stream });
+  video.srcObject = stream;
+  video.parentElement.hidden = false;
+  $("[data-act=scan]").hidden = true;
+  await video.play().catch(() => {});
+  const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d", { willReadFrequently: true });
+  while (cam === me) {
+    if (video.videoWidth) {
+      // Yalnızca çerçevenin içini oku: hem hızlı hem yanlış okuma az.
+      const w = video.videoWidth * 0.86, hh = video.videoHeight * 0.44;
+      canvas.width = 800;
+      canvas.height = Math.round((800 * hh) / w);
+      ctx.drawImage(video, (video.videoWidth - w) / 2, (video.videoHeight - hh) / 2, w, hh, 0, 0, canvas.width, canvas.height);
+      const code = await read(canvas).catch(() => null);
+      if (cam !== me) return;
+      if (code && validBarcode(code)) return lookUp(code);
+    }
+    await new Promise((ok) => setTimeout(ok, 150));
+  }
+}
+function lookUp(code) {
+  const d = draft;
+  d.code = code;
+  return withBusy("Ürün aranıyor", code, async (signal) => {
+    let res;
+    try {
+      res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_tr,brands,serving_quantity,nutriments`, { signal });
+    } catch (e) {
+      if (e.name === "AbortError") throw e;
+      throw new Error("Ürün veritabanına ulaşılamadı. İnternet bağlantını kontrol et.");
+    }
+    if (!res.ok && res.status !== 404) throw new Error("Ürün veritabanı şu an yanıt vermiyor. Biraz sonra dene.");
+    const food = res.ok && fromProduct((await res.json()).product);
+    if (!food) throw new Error("Ürün bulunamadı veya besin değerleri eksik. Listeden sekmesinde kendi değerlerini girebilirsin.");
+    d.items.push(L.fromFood(food));
+    Object.assign(d, { step: "review", note: "Miktarı yediğin kadar değiştir, değerler kendiliğinden güncellenir." });
+  });
+}
+
+function activityStep() {
+  return h`${sheetHead("Hareket ekle")}<form class="stack" data-form="activity"><label>Ne yaptın?<select name="name">${ACTIVITIES.map((a) => option(a.name, a.name, draft.name))}</select></label>
+    <label>Süre (dakika)<input name="min" inputmode="numeric" required value="30"></label><p class="num" id="burned"></p>
+    <p class="small muted">Kilona göre ortalama bir tahmindir.</p><p class="error" role="alert" hidden></p><button class="btn primary">Kaydet</button></form>`;
+}
+const burnOf = (form) => burnedKcal(ACTIVITIES.find((a) => a.name === form.name.value).met, state.profile.weight, L.num(form.min.value));
+function drawBurn() {
+  const kcal = burnOf($("[data-form=activity]"));
+  $("#burned").textContent = kcal > 0 ? `Yaklaşık ${n0(kcal)} kcal` : "";
+}
+
+/** Geçmişte elle, barkodla veya yapay zekâyla girilmiş, listede olmayan besinler. */
+function ownFoods() {
+  const known = new Set(FOODS.map((f) => f.name)), own = new Map();
+  for (const m of state.meals) for (const i of m.items) if (!known.has(i.name)) own.set(i.name, i);
+  return [...own.values()].reverse();
+}
+
 function recentMeals() {
   const seen = new Set();
   return state.meals.toReversed().filter((m) => {
@@ -450,12 +486,14 @@ function recentMeals() {
 function drawFoods(q) {
   const recents = q || draft.items.length ? [] : recentMeals();
   const foods = L.searchFoods(FOODS, q).slice(0, q ? 30 : 12);
+  const own = q ? L.searchFoods(ownFoods(), q).slice(0, 8) : [];
   $("#food-list").innerHTML = h`
     ${recents.length > 0 && h`<h3>Son öğünlerin</h3><ul class="foods">${recents.map((m) => h`<li><button data-again="${m.id}">
       <span class="clip">${m.items.map((i) => i.name).join(", ")}</span><span class="num muted nowrap">${n0(L.sumItems(m.items).kcal)} kcal</span></button></li>`)}</ul><h3>Besinler</h3>`}
+    ${own.length > 0 && h`<h3>Daha önce eklediklerin</h3><ul class="foods">${own.map((f) => h`<li><button data-own="${f.name}"><span>${f.name}<br><span class="small muted">${n0(f.grams)} g</span></span><span class="num muted nowrap">${n0(f.kcal)} kcal</span></button></li>`)}</ul>${foods.length > 0 && h`<h3>Besinler</h3>`}`}
     ${foods.length ? h`<ul class="foods">${foods.map((f) => h`<li><button data-food="${FOODS.indexOf(f)}">
       <span>${f.name}<br><span class="small muted">${f.unit}, ${f.portion} g</span></span><span class="num muted nowrap">${n0((f.kcal * f.portion) / 100)} kcal</span></button></li>`)}</ul>`
-      : h`<p class="muted">Listede bulunamadı. Kendi değerlerini girebilirsin.</p>`}`;
+      : !own.length && h`<p class="muted">Listede bulunamadı. Kendi değerlerini girebilirsin.</p>`}`;
 }
 
 const CONFIDENCE = { dusuk: "Bu tahmin belirsiz, miktarları kontrol et.", orta: "Miktarları kontrol etmeni öneririz." };
@@ -510,11 +548,11 @@ async function withBusy(busyTitle, busyText, fn) {
 function analyze(correction) {
   const d = draft;
   return withBusy(correction ? "Düzeltiliyor" : "Hesaplanıyor", "Besinler ve porsiyonlar inceleniyor.", async (signal) => {
-    const clean = d.items.map(({ name, grams, kcal, protein, carbs, fat }) => ({ name, grams, kcal, protein, carbs, fat }));
+    const clean = d.items.map(({ name, grams, kcal, protein, carbs, fat, fiber = 0 }) => ({ name, grams, kcal, protein, carbs, fat, fiber }));
     const image = correction || d.tab === "foto" ? d.image : undefined;
     // Fotoğrafın aslı saklanmadığı için eski kayıtlarda besin adları açıklama yerine geçer.
     const text = d.text || (image ? "" : clean.map((i) => `${i.name} ${i.grams} g`).join(", ").slice(0, 1500));
-    const r = await (await post("api/analyze", { image, text, ...(correction && { correction, previous: clean }) }, signal)).json();
+    const r = await callAi("analyze", { image, text, ...(correction && { correction, previous: clean }) }, signal);
     if (!r.is_food || !r.items.length) throw new Error("Burada yiyecek bulunamadı. Başka bir fotoğraf dene ya da ne yediğini yaz.");
     if (!image && !d.items.length) d.image = d.thumb = undefined;
     Object.assign(d, { items: correction ? r.items : [...d.items, ...r.items], note: r.note, confidence: r.confidence, source: "ai", step: "review" });
@@ -595,9 +633,10 @@ function deleteMeal(id) {
 /* ---------- Koç ---------- */
 /** Yapay zekâya her istekte gönderilen günlük özet. */
 function context() {
-  const p = state.profile, t = state.targets, today = L.dateKey(), s = L.dayTotals(state.meals, today);
+  const p = state.profile, today = L.dateKey(), t = dayTargets(today), s = L.dayTotals(state.meals, today);
+  const moves = state.activities.filter((a) => a.date === today).map((a) => `${a.name} ${a.min} dk`);
   const line = (v) => `${n0(v.kcal)} kcal, protein ${n0(v.protein)} g, karbonhidrat ${n0(v.carbs)} g, yağ ${n0(v.fat)} g`;
-  const left = Object.fromEntries(Object.keys(s).map((k) => [k, t[k] - s[k]]));
+  const left = Object.fromEntries(["kcal", "protein", "carbs", "fat"].map((k) => [k, t[k] - s[k]]));
   const meals = state.meals.filter((m) => m.date === today).map((m) =>
     `- ${m.time} ${m.name} (${n0(L.sumItems(m.items).kcal)} kcal): ${m.items.map((i) => `${i.name} ${n0(i.grams)} g`).join(", ")}`.slice(0, 350));
   const week = Array.from({ length: 6 }, (_, i) => L.shiftDay(today, -1 - i))
@@ -610,7 +649,7 @@ function context() {
     `Günlük hedef: ${line(t)}`,
     `Bugün yenen: ${line(s)}`,
     `Kalan: ${line(left)}`,
-    `Su: ${state.water[today] ?? 0} / ${state.waterGoal} ml`,
+    `Su: ${state.water[today] ?? 0} / ${state.waterGoal} ml. Lif: ${n0(s.fiber)} / ${L.fiberGoal(t.kcal)} g. Hareket: ${moves.join(", ") || "kayıt yok"}`,
     `Önceki günler: ${week.join("; ") || "kayıt yok"}`,
     `Bugünkü öğünler:\n${meals.join("\n") || "kayıt yok"}`,
   ].join("\n").slice(0, 3900);
@@ -634,21 +673,8 @@ async function ask(question) {
   show();
   let reply = "", error = null;
   try {
-    const res = await post("api/coach", { context: context(), messages: history }, mine.ctl.signal);
-    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buf = "", done = false;
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      const lines = (buf + chunk.value).split("\n");
-      buf = lines.pop();
-      for (const msg of lines.map((l) => JSON.parse(l))) {
-        if (msg.error) throw new Error(msg.error);
-        if (msg.done) done = true;
-        if (msg.t) { bubble.textContent = reply += msg.t; show(); }
-      }
-    }
-    if (!done || !reply) throw new Error("Bağlantı kesildi. Tekrar sor.");
+    await callAi("coach", { context: context(), messages: history }, mine.ctl.signal, (t) => { bubble.textContent = reply += t; show(); });
+    if (!reply) throw new Error("Yanıt gelmedi. Tekrar sor.");
   } catch (e) {
     error = e;
   }
@@ -674,6 +700,13 @@ function setWater(delta) {
   save();
   render();
 }
+function download(text, type, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+}
 const ACTS = {
   prev() { date = L.shiftDay(date, -1); render(); },
   next() { if (date < L.dateKey()) date = L.shiftDay(date, 1); render(); },
@@ -685,7 +718,7 @@ const ACTS = {
     const d = draft;
     d.pantry = $("#pantry").value;
     withBusy("Fikirler hazırlanıyor", "Kalan hedefine uygun öğünler aranıyor.", async (signal) => {
-      d.ideas = (await (await post("api/suggest", { context: context(), pantry: d.pantry }, signal)).json()).ideas;
+      d.ideas = (await callAi("suggest", { context: context(), pantry: d.pantry }, signal)).ideas;
       d.step = "ideas";
     });
   },
@@ -705,6 +738,50 @@ const ACTS = {
   blank() { draft.items.push({ name: "", grams: 100, kcal: 0, protein: 0, carbs: 0, fat: 0 }); draft.step = "review"; drawSheet(); },
   save: saveMeal,
   delete() { deleteMeal(draft.id); },
+  scan,
+  "add-activity"() { draft = { step: "activity", name: state.activities.at(-1)?.name }; drawSheet(); sheet.showModal(); },
+  "del-activity"(b) {
+    const old = state.activities;
+    state.activities = old.filter((a) => a.id !== b.dataset.id);
+    save();
+    render();
+    toast("Hareket silindi.", () => { state.activities = old; save(); render(); });
+  },
+  "plan-eat"(b) {
+    const slot = PLAN_SLOTS.find((x) => x.id === b.dataset.slot), { name, items } = state.plan.days[planDay].meals[slot.id], now = clock();
+    draft = { step: "review", text: "", date: L.dateKey(), time: slot.time < now ? slot.time : now, name, items: structuredClone(items) };
+    drawSheet();
+    sheet.showModal();
+  },
+  "plan-swap"(b) {
+    state.plan = swapMeal({ profile: state.profile, targets: state.targets, plan: state.plan, day: planDay, slotId: b.dataset.slot, seed: Date.now() });
+    save();
+    render();
+  },
+  async "share-list"() {
+    const text = shoppingText(state);
+    try {
+      if (navigator.share) await navigator.share({ text });
+      else { await navigator.clipboard.writeText(text); toast("Liste kopyalandı."); }
+    } catch (e) {
+      if (e.name !== "AbortError") toast("Liste paylaşılamadı.");
+    }
+  },
+  "ch-start"(b) { state.challenges[b.dataset.id] = { start: L.dateKey(), marks: [] }; save(); render(); },
+  "ch-stop"(b) {
+    const { id } = b.dataset, old = state.challenges[id];
+    delete state.challenges[id];
+    save();
+    render();
+    toast("Meydan okuma kaldırıldı.", () => { state.challenges[id] = old; save(); render(); });
+  },
+  "ch-mark"(b) {
+    const run = state.challenges[b.dataset.id], today = L.dateKey();
+    run.marks = run.marks.includes(today) ? run.marks.filter((d) => d !== today) : [...run.marks, today];
+    save();
+    render();
+  },
+  "ai-remove"() { localStorage.removeItem(AI_KEY); myAi = null; refreshAi(); render(); toast("Anahtar bu cihazdan silindi."); },
   "clear-chat"() {
     const old = state.chat;
     state.chat = [];
@@ -712,18 +789,15 @@ const ACTS = {
     render();
     toast("Sohbet temizlendi.", () => { state.chat = old; save(); render(); });
   },
-  export() {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(state)], { type: "application/json" }));
-    a.download = `fitbetter-yedek-${L.dateKey()}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  },
+  export() { download(JSON.stringify(state), "application/json", `fitbetter-yedek-${L.dateKey()}.json`); },
   import() { $("#import-file").click(); },
   wipe() {
-    if (!confirm("Tüm öğünler, kilolar ve ayarlar kalıcı olarak silinsin mi?")) return;
+    if (!confirm("Tüm öğünler, ölçüler, ayarlar ve kayıtlı API anahtarı kalıcı olarak silinsin mi?")) return;
     pending?.ctl.abort();
     localStorage.removeItem(KEY);
+    localStorage.removeItem(AI_KEY);
+    myAi = null;
+    refreshAi();
     state = empty();
     view = "bugun";
     render();
@@ -733,13 +807,16 @@ const ACTS = {
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
-  const { nav, act, edit, tab, food, again, rm, ask: question, idea, pick } = b.dataset;
+  const { nav, act, edit, tab, food, again, rm, ask: question, idea, pick, own, goto, ptab, range: days, day: dayIndex } = b.dataset;
   if (nav === "ekle") openAdd();
   else if (nav) {
+    if (sheet.open) sheet.close();
     view = nav;
     if (nav === "bugun") date = L.dateKey();
+    if (nav === "plan") planDay = Math.max(0, state.plan?.days.findIndex((d) => d.date === L.dateKey()) ?? 0);
     render();
-    scrollTo(0, 0);
+    if (goto) $(`#${goto}`)?.scrollIntoView();
+    else scrollTo(0, 0);
     $("#view").focus({ preventScroll: true });
   } else if (act) ACTS[act](b);
   else if (edit) openEdit(edit);
@@ -748,6 +825,10 @@ document.addEventListener("click", (e) => {
   else if (again) { Object.assign(draft, { items: structuredClone(state.meals.find((m) => m.id === again).items), step: "review" }); drawSheet(); }
   else if (rm) { draft.items.splice(rm, 1); drawSheet(); }
   else if (question) ask(question);
+  else if (own) { draft.items.push(structuredClone(ownFoods().find((f) => f.name === own))); draft.step = "review"; drawSheet(); }
+  else if (ptab) { progressTab = ptab; render(); }
+  else if (days) { range = +days; render(); }
+  else if (dayIndex) { planDay = +dayIndex; render(); }
   else if (pick) {
     const { name, items } = picks[pick];
     draft = { step: "review", text: "", time: clock(), date: L.dateKey(), name, items: structuredClone(items) };
@@ -755,14 +836,15 @@ document.addEventListener("click", (e) => {
     sheet.showModal();
   }
   else if (idea) {
-    const { title: name, grams, kcal, protein, carbs, fat } = draft.ideas[idea], time = clock();
-    draft = { step: "review", text: "", time, date: L.dateKey(), name: mealName(time), items: [{ name, grams, kcal, protein, carbs, fat }] };
+    const { title: name, grams, kcal, protein, carbs, fat, fiber } = draft.ideas[idea], time = clock();
+    draft = { step: "review", text: "", time, date: L.dateKey(), name: mealName(time), items: [{ name, grams, kcal, protein, carbs, fat, fiber }] };
     drawSheet();
   }
 });
 
 sheet.addEventListener("input", (e) => {
   const t = e.target, { d, k } = t.dataset;
+  if (draft.step === "activity") return drawBurn();
   if (t.id === "food-q") return drawFoods(t.value);
   if (t.id === "desc") return void (draft.text = t.value);
   if (d) {
@@ -794,14 +876,31 @@ function validBackup(b) {
     && Array.isArray(b.meals) && b.meals.every((m) => m.id && typeof m.name === "string" && dayRe.test(m.date) && /^\d\d:\d\d$/.test(m.time)
       && Array.isArray(m.items) && m.items.every((i) => typeof i.name === "string" && nums(i, ["grams", ...macros])));
 }
+/** Yedekteki isteğe bağlı bölümleri denetler; bozuk olanı boş başlatır. */
+function cleanExtras(b) {
+  const isDay = (d) => /^\d{4}-\d\d-\d\d$/.test(d), list = (v, ok) => (Array.isArray(v) ? v.filter(ok) : []);
+  const planOk = Array.isArray(b.plan?.days) && b.plan.days.length === 7
+    && b.plan.days.every((d) => isDay(d.date) && PLAN_SLOTS.every(({ id }) => d.meals?.[id] === null || Array.isArray(d.meals?.[id]?.items)));
+  return {
+    activities: list(b.activities, (a) => isDay(a.date) && a.min > 0 && Number.isFinite(a.kcal)),
+    measures: list(b.measures, (m) => isDay(m.date)),
+    challenges: Object.fromEntries(Object.entries(b.challenges ?? {}).filter(([, c]) => isDay(c?.start) && Array.isArray(c.marks))),
+    plan: planOk ? b.plan : null, shopped: list(b.shopped, (x) => typeof x === "string"), chat: list(b.chat, (m) => typeof m.content === "string"),
+  };
+}
 $("#view").addEventListener("change", async (e) => {
   const input = e.target;
+  if (input.id === "measure-key") { measureKey = input.value; return render(); }
+  if (input.dataset.shop) {
+    state.shopped = input.checked ? [...state.shopped, input.dataset.shop] : state.shopped.filter((x) => x !== input.dataset.shop);
+    return save();
+  }
   if (input.id !== "import-file" || !input.files[0]) return;
   const data = await input.files[0].text().then(JSON.parse).catch(() => null);
   input.value = "";
   if (!validBackup(data)) return toast("Bu dosya geçerli bir FitBetter yedeği değil.");
   if (!confirm("Bu cihazdaki kayıtlar yedektekilerle değiştirilsin mi?")) return;
-  state = { ...empty(), ...data };
+  state = { ...empty(), ...data, ...cleanExtras(data) };
   save();
   render();
   toast("Yedek yüklendi.");
@@ -847,7 +946,7 @@ const FORMS = {
     const cup = Math.round(L.num(form.cup.value)), waterGoal = Math.round(L.num(form.waterGoal.value));
     if (!(cup >= 20 && cup <= 2000)) return showError(form, "Bardağı 20-2000 ml arasında gir.");
     if (!(waterGoal >= 500 && waterGoal <= 6000)) return showError(form, "Su hedefini 500-6000 ml arasında gir.");
-    Object.assign(state, { cup, waterGoal, fastHours: Number(form.fastHours?.value ?? 0) });
+    Object.assign(state, { cup, waterGoal, fastHours: Number(form.fastHours?.value ?? 0), addBurn: form.addBurn.checked });
     save();
     render();
     toast("Kaydedildi.");
@@ -862,6 +961,68 @@ const FORMS = {
     toast(state.targets.kcal === before ? "Kilo kaydedildi." : `Kilo kaydedildi. Yeni günlük hedefin ${n0(state.targets.kcal)} kcal.`);
   },
   chat(form) { ask(form.q.value); },
+  plan(form) {
+    const start = L.dateKey();
+    state.plan = makePlan({ profile: state.profile, targets: state.targets, style: form.style.value, start, seed: Date.now() });
+    state.shopped = [];
+    planDay = 0;
+    save();
+    render();
+    toast("Yedi günlük plan hazır.");
+  },
+  activity(form) {
+    const min = Math.round(L.num(form.min.value));
+    if (!(min >= 1 && min <= 600)) return showError(form, "Süreyi 1-600 dakika arasında gir.");
+    state.activities.push({ id: uid(), date, name: form.name.value, min, kcal: burnOf(form) });
+    save();
+    sheet.close();
+    render();
+    toast("Hareket kaydedildi.");
+  },
+  barcode(form) {
+    const code = form.code.value.replace(/\D/g, "");
+    if (!validBarcode(code)) { draft.code = code; return fail("Bu numara geçerli bir barkod değil. Rakamları kontrol et."); }
+    lookUp(code);
+  },
+  measures(form) {
+    const entry = { date: L.dateKey() };
+    for (const [k, label] of MEASURES) {
+      if (!form[k].value.trim()) continue;
+      const v = L.num(form[k].value);
+      if (!(v >= 10 && v <= 250)) return showError(form, `${label}: 10-250 cm arasında gir.`);
+      entry[k] = v;
+    }
+    state.measures = state.measures.filter((m) => m.date !== entry.date);
+    if (Object.keys(entry).length > 1) state.measures.push(entry);
+    state.measures.sort((a, b) => a.date.localeCompare(b.date));
+    save();
+    render();
+    toast("Ölçüler kaydedildi.");
+  },
+  async ai(form) {
+    const next = { key: form.key.value.trim() || myAi?.key, model: form.model.value }, btn = $(".primary", form);
+    if (!/^sk-ant-/.test(next.key ?? "") || next.key.startsWith("sk-ant-admin")) return showError(form, "Anahtar sk-ant- ile başlamalı. Yönetici (admin) anahtarı kullanma.");
+    btn.disabled = true;
+    btn.textContent = "Deneniyor";
+    try {
+      await (await lib("browser-ai")).connect(next).test();
+    } catch (e) {
+      btn.disabled = false;
+      btn.textContent = "Dene ve kaydet";
+      return showError(form, e.message);
+    }
+    myAi = next;
+    localStorage.setItem(AI_KEY, JSON.stringify(myAi));
+    refreshAi();
+    render();
+    toast("Yapay zekâ açıldı.");
+  },
+  reminders(form) {
+    const on = [...new FormData(form).getAll("on")];
+    if (!on.length) return showError(form, "En az bir hatırlatıcı seç.");
+    const times = REMINDERS.filter(([id]) => on.includes(id)).map(([id, title]) => ({ title: `FitBetter: ${title}`, time: form[`t-${id}`].value }));
+    download(remindersIcs(times, L.dateKey()), "text/calendar", "fitbetter-hatirlatici.ics");
+  },
 };
 document.addEventListener("submit", (e) => {
   e.preventDefault();
@@ -899,8 +1060,8 @@ document.addEventListener("visibilitychange", () => {
 
 render();
 fetch("api/status").then((r) => r.json()).then((s) => {
-  hasServer = true;
-  aiOn = s.ai;
+  serverAi = s.ai;
+  refreshAi();
   if (state.profile && !sheet.open) render();
 }).catch(() => {});
 navigator.serviceWorker?.register("sw.js").catch(() => {});

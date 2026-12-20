@@ -1,6 +1,7 @@
 // Hazır öğünler ve hedefe göre otomatik seçim. Yapay zekâ gerektirmez.
 import { FOODS } from "./foods.js";
 import { fold, fromFood, goalOf, sumItems } from "./logic.js";
+import { HOW } from "./recipes.js";
 
 const FOOD = new Map(FOODS.map((f) => [f.name, f]));
 
@@ -18,6 +19,9 @@ export const TAGS = {
   "Taze fasulye, zeytinyağlı": [], "Ispanak yemeği": [], "Çoban salata": [], "Mevsim salata, yağsız": [],
   "Domates": [], "Salatalık": [], "Havuç": [], "Brokoli, haşlanmış": [], "Patates, haşlanmış": [], "Avokado": [],
   "Yoğurt, tam yağlı": ["sut"], "Süzme yoğurt": ["sut"], "Cacık": ["sut"], "Ayran": ["sut"], "Kefir": ["sut"], "Süt, yarım yağlı": ["sut"],
+  "Kaşar peyniri": ["sut"], "Tereyağı": ["sut"], "Granola": ["gluten", "kuruyemis", "susam", "sut"], "Protein tozu (whey)": ["sut", "soya"],
+  "Chia tohumu": [], "Hindi göğsü, ızgara": ["et"], "Kinoa, haşlanmış": [], "Karides, ızgara": ["balik"], "Tofu": ["soya"],
+  "Mercimek köftesi": ["gluten"], "Kabak yemeği": [], "Türlü": [], "Tavuk sote": ["et"], "Humus": ["susam"], "Leblebi": [], "Armut": [], "Kivi": [],
   "Elma": [], "Muz": [], "Portakal": [], "Çilek": [],
   "Ceviz": ["kuruyemis"], "Badem": ["kuruyemis"], "Fıstık ezmesi": ["kuruyemis"],
 };
@@ -34,6 +38,27 @@ export const MEALS = [
   ["kahvalti", "Fıstık ezmeli muzlu yulaf", ["Yulaf ezmesi, kuru", 40], ["Fıstık ezmesi", 20], ["Muz", 120]],
   ["kahvalti", "Yumurta, patates ve avokado", ["Yumurta, haşlanmış", 100], ["Patates, haşlanmış", 150], ["Avokado", 75]],
   ["kahvalti", "Avokadolu patates ve portakal", ["Patates, haşlanmış", 225], ["Avokado", 75], ["Domates", 120], ["Portakal", 150]],
+  ["kahvalti", "Kaşarlı omlet ve avokado", ["Omlet", 120], ["Kaşar peyniri", 15], ["Avokado", 75]],
+  ["kahvalti", "Yoğurtlu yumurta (çılbır)", ["Yumurta, haşlanmış", 100], ["Süzme yoğurt", 150], ["Tereyağı", 5], ["Tam buğday ekmeği", 30]],
+  ["kahvalti", "Elmalı yoğurtlu granola", ["Yoğurt, tam yağlı", 200], ["Granola", 40], ["Elma", 90]],
+  ["kahvalti", "Çilekli protein yulafı", ["Yulaf ezmesi, kuru", 40], ["Protein tozu (whey)", 30], ["Çilek", 150]],
+  ["kahvalti", "Kivili chia puding", ["Süt, yarım yağlı", 300], ["Chia tohumu", 30], ["Kivi", 75]],
+  ["ana", "Hindi, kinoa ve salata", ["Hindi göğsü, ızgara", 150], ["Kinoa, haşlanmış", 150], ["Mevsim salata, yağsız", 150], ["Zeytinyağı", 10]],
+  ["ana", "Avokadolu tavuk salatası", ["Tavuk göğsü, ızgara", 150], ["Mevsim salata, yağsız", 225], ["Avokado", 75], ["Zeytinyağı", 10]],
+  ["ana", "Karidesli sebze tabağı", ["Karides, ızgara", 180], ["Brokoli, haşlanmış", 150], ["Çoban salata", 200], ["Zeytinyağı", 10]],
+  ["ana", "Somon ve brokoli", ["Somon, ızgara", 150], ["Brokoli, haşlanmış", 225], ["Zeytinyağı", 5]],
+  ["ana", "Biftek ve yeşil salata", ["Dana biftek, ızgara", 150], ["Mevsim salata, yağsız", 225], ["Zeytinyağı", 10]],
+  ["ana", "Köfte, cacık ve salata", ["Köfte, ızgara", 120], ["Cacık", 200], ["Mevsim salata, yağsız", 150]],
+  ["ana", "Tavuk sote ve bulgur", ["Tavuk sote", 200], ["Bulgur pilavı", 150]],
+  ["ana", "Tofu, kinoa ve brokoli", ["Tofu", 180], ["Kinoa, haşlanmış", 150], ["Brokoli, haşlanmış", 150]],
+  ["ana", "Mercimek köftesi ve ayran", ["Mercimek köftesi", 225], ["Ayran", 250], ["Mevsim salata, yağsız", 150]],
+  ["ana", "Kabak yemeği, yoğurt ve bulgur", ["Kabak yemeği", 200], ["Yoğurt, tam yağlı", 200], ["Bulgur pilavı", 150]],
+  ["ana", "Türlü ve kinoa", ["Türlü", 300], ["Kinoa, haşlanmış", 150]],
+  ["ara", "Humus ve havuç", ["Humus", 60], ["Havuç", 70]],
+  ["ara", "Leblebi ve ayran", ["Leblebi", 30], ["Ayran", 250]],
+  ["ara", "Kaşar ve ceviz", ["Kaşar peyniri", 30], ["Ceviz", 12.5]],
+  ["ara", "Armut ve badem", ["Armut", 170], ["Badem", 12.5]],
+  ["ara", "Sütlü protein içeceği", ["Protein tozu (whey)", 30], ["Süt, yarım yağlı", 200]],
   ["ana", "Izgara tavuk, bulgur ve salata", ["Tavuk göğsü, ızgara", 150], ["Bulgur pilavı", 150], ["Mevsim salata, yağsız", 150]],
   ["ana", "Izgara tavuk, patates ve brokoli", ["Tavuk göğsü, ızgara", 150], ["Patates, haşlanmış", 150], ["Brokoli, haşlanmış", 150], ["Zeytinyağı", 10]],
   ["ana", "Izgara köfte, pilav ve çoban salata", ["Köfte, ızgara", 120], ["Pirinç pilavı", 75], ["Çoban salata", 200]],
@@ -61,12 +86,12 @@ export const MEALS = [
   ["ara", "Fıstık ezmeli elma", ["Elma", 180], ["Fıstık ezmesi", 20]],
   ["ara", "Çilek ve portakal", ["Çilek", 150], ["Portakal", 150]],
   ["ara", "Avokado ve salatalık", ["Avokado", 75], ["Salatalık", 120]],
-].map(([type, name, ...parts]) => ({ type, name, parts }));
+].map(([type, name, ...parts]) => ({ type, name, parts, how: HOW[name] }));
 
 /* ---------- Alerji ve tercih süzgeci ---------- */
 const WORDS = [
   ["sut", /\b(sut|laktoz|peynir|yogurt|kazein)/], ["gluten", /\b(gluten|bugday|colyak|un\b|arpa|yulaf)/], ["yumurta", /\byumurta/],
-  ["balik", /\b(balik|deniz|somon|ton\b)/], ["kuruyemis", /\b(findik|ceviz|badem|fistik|yer ?fisti|kuruyemis|kuru yemis|kaju)/],
+  ["balik", /\b(balik|deniz|somon|karides|midye|kabuklu|ton\b)/], ["kuruyemis", /\b(findik|ceviz|badem|fistik|yer ?fisti|kuruyemis|kuru yemis|kaju)/],
   ["susam", /\bsusam/], ["soya", /\bsoya/], ["bal", /\b(bal|ari)\b/], ["et", /\b(kirmizi et|et|tavuk)\b/],
 ];
 const DIETS = [
@@ -99,7 +124,7 @@ export function readLimits({ allergies = "", diet = "" }) {
   return { avoid, names, unknown, maxCarbs };
 }
 
-const allowed = (meal, limits) =>
+export const allowed = (meal, limits) =>
   meal.parts.every(([food]) => !TAGS[food].some((t) => limits.avoid.has(t)) && !limits.names.some((n) => n && fold(food).includes(n)));
 
 /* ---------- Sıradaki öğün ---------- */
@@ -128,14 +153,14 @@ export function slotBudget(index, left, dailyKcal, goal) {
 }
 
 /** Porsiyonu bütçeye yaklaştırır; miktarlar yarım porsiyonun katı kalır (yumurta tam). */
-function fit(meal, budget) {
+export function fit(meal, budget) {
   const base = sumItems(meal.parts.map(([f, g]) => fromFood(FOOD.get(f), g))).kcal;
   const factor = Math.min(1.6, Math.max(0.6, budget / base));
   const items = meal.parts.map(([name, grams]) => {
     const food = FOOD.get(name), unit = name.startsWith("Yumurta") ? food.portion : food.portion / 2;
     return fromFood(food, Math.max(unit, Math.round((grams * factor) / unit) * unit));
   });
-  return { name: meal.name, items, total: sumItems(items) };
+  return { name: meal.name, how: meal.how, items, total: sumItems(items) };
 }
 
 /**

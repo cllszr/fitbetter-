@@ -13,7 +13,7 @@ app.disable("x-powered-by");
 app.use((_req, res, next) => {
   res.set({
     "Content-Security-Policy":
-      "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+      "default-src 'self'; connect-src 'self' https://api.anthropic.com https://world.openfoodfacts.org; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
   });

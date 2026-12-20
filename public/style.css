@@ -122,6 +122,21 @@ dialog::backdrop { background: rgb(20 10 28 / .55); }
 .spin { width: 44px; height: 44px; border-radius: 50%; border: 5px solid var(--line); border-top-color: var(--brand-text); animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }
 
+/* Plan, barkod, ölçüler */
+.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.three > * { min-width: 0; }
+.time { width: 136px; flex: none; }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.days button { background: var(--surface); border-radius: 12px; min-height: 58px; padding: 6px 0; display: grid; justify-items: center; font-size: .82rem; color: var(--muted); }
+.days b { font-size: 1.1rem; color: var(--ink); }
+.days [aria-pressed=true], .days [aria-pressed=true] b { background: var(--brand); color: var(--on-brand); }
+.plan-meal { display: grid; gap: 6px; padding: 14px 0; }
+.plan-meal details p { padding: 4px 0; }
+.check label, label.check { font-weight: 400; font-size: 1rem; display: flex; }
+.scan { position: relative; border-radius: var(--r); overflow: hidden; background: #000; }
+.scan video { display: block; width: 100%; max-height: 46dvh; object-fit: contain; }
+.scan i { position: absolute; inset: 28% 7%; border: 3px solid var(--citrus); border-radius: 12px; }
+
 /* Koç */
 .chat { display: grid; gap: 10px; }
 .msg { max-width: 86%; padding: 10px 14px; border-radius: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }

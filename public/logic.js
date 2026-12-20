@@ -94,7 +94,7 @@ export function splitMacros(kcal, protein) {
 }
 
 export function sumItems(items) {
-  const total = { kcal: 0, protein: 0, carbs: 0, fat: 0 };
+  const total = { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 };
   for (const it of items) for (const k in total) total[k] += it[k] || 0;
   return total;
 }
@@ -109,7 +109,7 @@ export function scaleItem(item, grams) {
   if (!(grams > 0) || !(item.grams > 0)) return item;
   const f = grams / item.grams;
   return {
-    ...item, grams,
+    ...item, grams, fiber: round1((item.fiber || 0) * f),
     kcal: round1(item.kcal * f), protein: round1(item.protein * f), carbs: round1(item.carbs * f), fat: round1(item.fat * f),
   };
 }
@@ -117,9 +117,18 @@ export function scaleItem(item, grams) {
 export function fromFood(food, grams = food.portion) {
   const f = grams / 100;
   return {
-    name: food.name, grams,
+    name: food.name, grams, fiber: round1((food.fiber || 0) * f),
     kcal: round1(food.kcal * f), protein: round1(food.protein * f), carbs: round1(food.carbs * f), fat: round1(food.fat * f),
   };
+}
+
+/** Önerilen lif: 1000 kcal başına 14 g. */
+export const fiberGoal = (kcal) => Math.round((kcal * 14) / 1000);
+
+/** Yakılan kalori hedefe eklenecekse artışı karbonhidrata yazar. */
+export function withBurn(targets, burned) {
+  const extra = Math.round(burned);
+  return extra > 0 ? { ...targets, kcal: targets.kcal + extra, carbs: targets.carbs + Math.round(extra / 4) } : targets;
 }
 
 /** Bugün (henüz kayıt yoksa dün) biten kesintisiz kayıt serisi. */

@@ -33,18 +33,24 @@ Uygulamada kullanıcı girişi yoktur. Adrese ulaşan herkes yapay zekâ kredini
 ## GitHub Pages
 
 `main` dalına her gönderimde `public/` klasörü otomatik yayınlanır. Depoda bir kez Settings > Pages > Source: **GitHub Actions** seçilmelidir.
-Bu sürümde sunucu olmadığı için fotoğraf analizi, yazıyla analiz ve koç kapalıdır. API anahtarını asla `public/` içine koymayın.
+Bu sürümde sunucu yoktur. Yapay zekâ, kullanıcının Ayarlar'da girdiği kendi API anahtarıyla doğrudan cihazından çalışır.
+Anahtar yalnızca o cihazın tarayıcısında durur. **API anahtarını asla koda veya `public/` içine koymayın.**
+
+`src/` değişirse `npm run build` çalıştırıp `public/lib/` içindeki dosyaları da gönderin.
 
 ## Dosyalar
 
 | Dosya | Görevi |
 |---|---|
-| `server.js` | Web sunucusu ve API adresleri |
-| `ai.js` | Claude istekleri ve yönergeleri |
-| `public/app.js` | Ekranlar |
+| `server.js`, `ai.js` | İsteğe bağlı sunucu |
+| `src/ai-core.js` | Claude yönergeleri, şemaları ve istekleri (sunucu ve tarayıcı ortak) |
+| `src/browser-ai.js`, `src/barcode.js` | `public/lib/` içine derlenen parçalar |
+| `public/app.js` | Ana ekranlar ve olaylar |
+| `public/extras.js`, `charts.js`, `ui.js` | Plan, ölçü ve ayar kartları, grafikler, ortak yardımcılar |
 | `public/logic.js` | Hedef, makro, seri ve arama hesapları |
-| `public/meals.js` | Hazır öğünler ve hedef kiloya göre otomatik öneri |
+| `public/plan.js` | Haftalık plan, hareket, meydan okuma, barkod ve hatırlatıcı hesapları |
+| `public/meals.js`, `recipes.js` | Hazır öğünler, tarifler ve otomatik öneri |
 | `public/foods.js` | Besin listesi (yaklaşık değerler) |
 | `test/` | Testler: `npm test` |
 
-Kayıtlar tarayıcının yerel deposunda tutulur; sunucuda veritabanı yoktur.
+Kayıtlar tarayıcının yerel deposunda tutulur; sunucuda veritabanı yoktur. Paketli ürün bilgileri [Open Food Facts](https://world.openfoodfacts.org) (ODbL) kaynağından gelir.
