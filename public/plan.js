@@ -1,14 +1,16 @@
 // Haftalık öğün planı, alışveriş listesi, meydan okumalar, hareket ve takvim hatırlatıcıları.
-import { MEALS, allowed, fit, readLimits } from "./meals.js";
+import { MEALS, allowed, fit, mealSlots, readLimits } from "./meals.js";
 import { dayTotals, goalOf, shiftDay, sumItems } from "./logic.js";
 
 /* ---------- Haftalık plan ---------- */
+// Öğün sayısı seçilebilir olmadan önce yapılmış planların öğünleri.
 export const PLAN_SLOTS = [
   { id: "kahvalti", type: "kahvalti", label: "Kahvaltı", share: 0.25, time: "08:30" },
   { id: "ogle", type: "ana", label: "Öğle", share: 0.32, time: "13:00" },
   { id: "ara", type: "ara", label: "Ara öğün", share: 0.11, time: "16:30" },
   { id: "aksam", type: "ana", label: "Akşam", share: 0.32, time: "19:30" },
 ];
+export const planSlots = (plan) => plan.slots ?? PLAN_SLOTS;
 const has = (meal, re) => meal.items.some((i) => re.test(i.name));
 const carbShare = (m) => (m.total.carbs * 4) / m.total.kcal;
 const proteinShare = (m) => (m.total.protein * 4) / m.total.kcal;
@@ -49,12 +51,12 @@ function ranked({ profile, targets, style, slot, used, today, jitter }) {
 }
 const strip = ({ name, items }) => ({ name, items });
 
-/** 7 günlük plan. Uygun öğün hiç yoksa o öğün null kalır. */
-export function makePlan({ profile, targets, style, start, seed }) {
-  const jitter = random(seed), used = {};
+/** 7 günlük plan. layout: { main, snack } öğün sayıları. Uygun öğün hiç yoksa o öğün null kalır. */
+export function makePlan({ profile, targets, style, start, seed, layout }) {
+  const jitter = random(seed), used = {}, slots = mealSlots(layout);
   const days = Array.from({ length: 7 }, (_, i) => {
     const meals = {}, today = [];
-    for (const slot of PLAN_SLOTS) {
+    for (const slot of slots) {
       const [best] = ranked({ profile, targets, style, slot, used, today, jitter });
       meals[slot.id] = best ? strip(best) : null;
       if (best) {
@@ -64,14 +66,14 @@ export function makePlan({ profile, targets, style, start, seed }) {
     }
     return { date: shiftDay(start, i), meals };
   });
-  return { style, days };
+  return { style, slots, days };
 }
 
 /** Plandaki tek öğünü, o hafta en az kullanılan uygun seçenekle değiştirir. */
 export function swapMeal({ profile, targets, plan, day, slotId, seed }) {
   const used = {};
   for (const d of plan.days) for (const m of Object.values(d.meals)) if (m) used[m.name] = (used[m.name] ?? 0) + 1;
-  const slot = PLAN_SLOTS.find((s) => s.id === slotId), today = Object.values(plan.days[day].meals).filter(Boolean).map((m) => m.name);
+  const slot = planSlots(plan).find((s) => s.id === slotId), today = Object.values(plan.days[day].meals).filter(Boolean).map((m) => m.name);
   const [next] = ranked({ profile, targets, style: plan.style, slot, used, today, jitter: random(seed) });
   if (!next || today.includes(next.name)) return plan;
   const days = plan.days.map((d, i) => (i === day ? { ...d, meals: { ...d.meals, [slotId]: strip(next) } } : d));

@@ -23,7 +23,20 @@ test("plan yedi gün, kaloriye yakın ve yıl sonunu geçebiliyor", () => {
     for (const d of p.days) {
       const { kcal } = P.planTotals(d);
       assert.ok(Math.abs(kcal - goal) / goal < 0.2, `${style} ${targetWeight}: ${kcal} / ${goal}`);
-      assert.notEqual(d.meals.ogle.name, d.meals.aksam.name);
+      assert.notEqual(d.meals.m2.name, d.meals.m3.name);
+    }
+  }
+});
+
+test("plan seçilen öğün sayısına uyar", () => {
+  for (const [main, snack] of [[2, 0], [3, 2], [4, 3]]) {
+    const profile = base, goal = computeTargets(profile).kcal;
+    const p = P.makePlan({ profile, targets: computeTargets(profile), style: "dengeli", start: "2026-12-28", seed: 3, layout: { main, snack } });
+    assert.equal(p.slots.length, main + snack);
+    for (const d of p.days) {
+      assert.equal(Object.keys(d.meals).length, main + snack);
+      const { kcal } = P.planTotals(d);
+      assert.ok(Math.abs(kcal - goal) / goal < 0.2, `${main}+${snack}: ${kcal} / ${goal}`);
     }
   }
 });
@@ -50,10 +63,10 @@ test("plan alerjiye uyar", () => {
 
 test("öğün değiştirme yalnızca o öğünü değiştirir", () => {
   const p = plan(), profile = base;
-  const q = P.swapMeal({ profile, targets: computeTargets(profile), plan: p, day: 2, slotId: "aksam", seed: 5 });
-  assert.notEqual(q.days[2].meals.aksam.name, p.days[2].meals.aksam.name);
+  const q = P.swapMeal({ profile, targets: computeTargets(profile), plan: p, day: 2, slotId: "m3", seed: 5 });
+  assert.notEqual(q.days[2].meals.m3.name, p.days[2].meals.m3.name);
   assert.deepEqual(q.days[1], p.days[1]);
-  assert.deepEqual(q.days[2].meals.ogle, p.days[2].meals.ogle);
+  assert.deepEqual(q.days[2].meals.m2, p.days[2].meals.m2);
 });
 
 test("alışveriş listesi kalan günleri toplar", () => {

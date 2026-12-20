@@ -127,35 +127,61 @@ export function readLimits({ allergies = "", diet = "" }) {
 export const allowed = (meal, limits) =>
   meal.parts.every(([food]) => !TAGS[food].some((t) => limits.avoid.has(t)) && !limits.names.some((n) => n && fold(food).includes(n)));
 
-/* ---------- Sıradaki öğün ---------- */
-const SLOTS = [
-  { id: "kahvalti", type: "kahvalti", label: "Kahvaltı", from: 5, to: 11, share: 0.25 },
-  { id: "ogle", type: "ana", label: "Öğle yemeği", from: 11, to: 16, share: 0.32 },
-  { id: "ara", type: "ara", label: "Ara öğün", from: 16, to: 18, share: 0.11 },
-  { id: "aksam", type: "ana", label: "Akşam yemeği", from: 18, to: 22, share: 0.32 },
-  { id: "gece", type: "ara", label: "Hafif ara öğün", from: 22, to: 29, share: 0.1 },
-];
-const slotIndex = (hour) => SLOTS.findIndex((s) => (hour < 5 ? hour + 24 : hour) < s.to);
+/* ---------- Öğün düzeni ---------- */
+const MAINS = {
+  2: [["Kahvaltı", "09:00"], ["Akşam yemeği", "19:00"]],
+  3: [["Kahvaltı", "08:30"], ["Öğle yemeği", "13:00"], ["Akşam yemeği", "19:30"]],
+  4: [["Kahvaltı", "08:00"], ["Öğle yemeği", "12:00"], ["İkindi yemeği", "16:00"], ["Akşam yemeği", "20:00"]],
+};
+export const MAIN_COUNTS = [2, 3, 4];
+export const SNACK_COUNTS = [0, 1, 2, 3];
+export const toMin = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+const toTime = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+/** Bozuk veya eksik düzeni 3 ana + 1 ara öğüne çeker. */
+export const validLayout = (l) => ({
+  main: MAIN_COUNTS.includes(+l?.main) ? +l.main : 3,
+  snack: SNACK_COUNTS.includes(+l?.snack) ? +l.snack : 1,
+});
 
-/** Şu anki öğün; bu aralıkta zaten kayıt varsa bir sonraki. */
-export function nextSlot(hour, todayMeals) {
-  const i = slotIndex(hour);
-  const eaten = todayMeals.some((m) => slotIndex(+m.time.slice(0, 2)) === i);
-  return eaten ? Math.min(i + 1, SLOTS.length - 1) : i;
+/**
+ * Kullanıcının seçtiği ana ve ara öğün sayısından günün öğünleri.
+ * Ara öğünler önce ana öğünlerin arasına (geçten erkene), sonra akşamdan sonraya yerleşir.
+ * share: günlük kalorinin payı (toplamı 1).
+ */
+export function mealSlots(layout) {
+  const { main, snack } = validLayout(layout), mains = MAINS[main];
+  const order = [...Array(main - 1).keys()].reverse().concat(main - 1);
+  const per = Array(main).fill(0);
+  for (let i = 0; i < snack; i++) per[order[i % order.length]]++;
+  const slots = [];
+  let n = 0;
+  mains.forEach(([label, time], i) => {
+    const t = toMin(time), next = i < main - 1 ? toMin(mains[i + 1][1]) : null;
+    slots.push({ id: `m${i + 1}`, type: i === 0 ? "kahvalti" : "ana", label, time, share: i === 0 ? 0.8 : 1 });
+    for (let k = 1; k <= per[i]; k++) {
+      const at = next ? t + ((next - t) * k) / (per[i] + 1) : Math.min(t + 120 * k, 23 * 60);
+      n++;
+      slots.push({ id: `a${n}`, type: "ara", label: snack > 1 ? `Ara öğün ${n}` : "Ara öğün", time: toTime(Math.round(at / 15) * 15), share: 0.35 });
+    }
+  });
+  const sum = slots.reduce((s, x) => s + x.share, 0);
+  return slots.map((s) => ({ ...s, share: s.share / sum }));
 }
 
-/** Kalan kaloriyi günün kalan öğünlerine paylaştırır. Hedef aşılsa da öğün atlatmaz. */
-export function slotBudget(index, left, dailyKcal, goal) {
-  const slot = SLOTS[index];
-  const rest = SLOTS.slice(index).filter((s) => s.id !== "gece" || slot.id === "gece").reduce((sum, s) => sum + s.share, 0);
-  const [min, max] = { kahvalti: [250, 0.35], ana: [300, 0.45], ara: [100, goal === "al" ? 0.2 : 0.13] }[slot.type];
-  return Math.round(Math.min(Math.max((left * slot.share) / rest, min), dailyKcal * max));
+const NIGHT = { id: "gece", type: "ara", label: "Hafif ara öğün", share: 0 };
+/** Saatin denk geldiği öğünün sırası: iki öğün saatinin ortası sınırdır. Son öğünden 2,5 saat sonrası gecedir (slots.length). */
+export function slotAt(minutes, slots) {
+  const t = minutes < 300 ? minutes + 1440 : minutes, last = slots.length - 1;
+  if (t >= toMin(slots[last].time) + 150) return slots.length;
+  let i = 0;
+  while (i < last && t >= (toMin(slots[i].time) + toMin(slots[i + 1].time)) / 2) i++;
+  return i;
 }
 
 /** Porsiyonu bütçeye yaklaştırır; miktarlar yarım porsiyonun katı kalır (yumurta tam). */
 export function fit(meal, budget) {
   const base = sumItems(meal.parts.map(([f, g]) => fromFood(FOOD.get(f), g))).kcal;
-  const factor = Math.min(1.6, Math.max(0.6, budget / base));
+  const factor = Math.min(2, Math.max(0.6, budget / base)); // günde iki öğün yiyenin porsiyonu büyük olur
   const items = meal.parts.map(([name, grams]) => {
     const food = FOOD.get(name), unit = name.startsWith("Yumurta") ? food.portion : food.portion / 2;
     return fromFood(food, Math.max(unit, Math.round((grams * factor) / unit) * unit));
@@ -164,21 +190,39 @@ export function fit(meal, budget) {
 }
 
 /**
- * Hedef kiloya, kalan kaloriye, saate, alerji ve tercihe göre üç öğün seçer.
- * page her artışta sonraki üçlüyü getirir.
+ * Günün her öğünü için bir öneri: kalan kalori, açık kalan öğünlere payına göre dağıtılır.
+ * Yenmiş öğün "eaten", saati geçmiş ama kaydı olmayan "missed", sıradakiler "open" olur.
+ * planned: { slotId: yemek adı } haftalık plandan gelir; ilk sayfada önce o önerilir.
+ * page her artışta açık öğünlerin önerisini değiştirir. now: gece yarısından beri dakika.
  */
-export function pickMeals({ profile, targets, todayMeals, hour, page = 0 }) {
-  const goal = goalOf(profile), limits = readLimits(profile);
-  const index = nextSlot(hour, todayMeals), slot = SLOTS[index];
+export function dayMenu({ profile, targets, todayMeals, now, layout, page = 0, planned = {} }) {
+  const slots = mealSlots(layout), goal = goalOf(profile), limits = readLimits(profile), cur = slotAt(now, slots);
+  const where = (m) => slotAt(toMin(m.time), slots);
   const left = targets.kcal - sumItems(todayMeals.flatMap((m) => m.items)).kcal;
-  const budget = slotBudget(index, left, targets.kcal, goal);
+  const rows = slots.map((slot, i) => {
+    const eaten = todayMeals.filter((m) => where(m) === i);
+    return { slot, eaten, status: eaten.length ? "eaten" : i < cur ? "missed" : "open" };
+  });
+  if (cur === slots.length) {
+    const eaten = todayMeals.filter((m) => where(m) === cur);
+    rows.push({ slot: NIGHT, eaten, status: eaten.length ? "eaten" : "open", night: true });
+  }
+  const open = rows.filter((r) => r.status === "open"), rest = open.reduce((s, r) => s + r.slot.share, 0);
+  const caps = { kahvalti: [250, 0.35], ana: [300, 0.45], ara: [100, goal === "al" ? 0.2 : 0.13] };
   const proteinWeight = { ver: 1, koru: 0.5, al: 0.3 }[goal];
-  const eaten = new Set(todayMeals.map((m) => m.name));
-  const ranked = MEALS.filter((m) => m.type === slot.type && allowed(m, limits))
-    .map((m) => fit(m, budget))
-    .filter((m) => m.total.carbs <= limits.maxCarbs && !eaten.has(m.name))
-    .map((m) => ({ ...m, score: Math.abs(m.total.kcal - budget) / budget - (proteinWeight * m.total.protein * 4) / m.total.kcal }))
-    .sort((a, b) => a.score - b.score);
-  const pages = Math.max(1, Math.ceil(ranked.length / 3)), start = (page % pages) * 3;
-  return { slot, budget, goal, limits, pages, meals: ranked.slice(start, start + 3) };
+  const used = new Set(todayMeals.map((m) => m.name));
+  for (const r of open) {
+    const [min, max] = caps[r.slot.type], share = r.night ? 1 : r.slot.share / rest;
+    r.budget = Math.round(Math.min(Math.max(left * share, min), targets.kcal * Math.max(max, r.slot.share * 1.3)));
+    const list = MEALS.filter((m) => m.type === r.slot.type && allowed(m, limits))
+      .map((m) => fit(m, r.budget))
+      .filter((m) => m.total.carbs <= limits.maxCarbs && !used.has(m.name))
+      .map((m) => ({ ...m, score: Math.abs(m.total.kcal - r.budget) / r.budget - (proteinWeight * m.total.protein * 4) / m.total.kcal }))
+      .sort((a, b) => a.score - b.score);
+    const fromPlan = page === 0 ? list.find((m) => m.name === planned[r.slot.id]) : null;
+    r.pick = fromPlan ?? list[page % Math.min(list.length, 5)] ?? null;
+    r.planned = Boolean(fromPlan);
+    if (r.pick) used.add(r.pick.name);
+  }
+  return { goal, limits, rows };
 }

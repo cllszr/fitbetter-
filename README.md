@@ -49,7 +49,8 @@ Anahtar yalnızca o cihazın tarayıcısında durur. **API anahtarını asla kod
 | `public/extras.js`, `charts.js`, `ui.js` | Plan, ölçü ve ayar kartları, grafikler, ortak yardımcılar |
 | `public/logic.js` | Hedef, makro, seri ve arama hesapları |
 | `public/plan.js` | Haftalık plan, hareket, meydan okuma, barkod ve hatırlatıcı hesapları |
-| `public/meals.js`, `recipes.js` | Hazır öğünler, tarifler ve otomatik öneri |
+| `public/meals.js`, `recipes.js` | Hazır öğünler, tarifler, öğün düzeni (ana/ara öğün sayısı) ve günlük öneriler |
+| `public/pantry.js` | Eldeki malzemelerle tarif eşleştirme ve alışveriş listesine ekleme |
 | `public/foods.js` | Besin listesi (yaklaşık değerler) |
 | `test/` | Testler: `npm test` |
 

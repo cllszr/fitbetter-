@@ -1,9 +1,10 @@
 import * as L from "./logic.js";
 import { FOODS } from "./foods.js";
-import { pickMeals } from "./meals.js";
-import { ACTIVITIES, PLAN_SLOTS, burnedKcal, dayBurn, fromProduct, makePlan, remindersIcs, swapMeal, validBarcode } from "./plan.js";
+import { dayMenu, mealSlots, slotAt, validLayout } from "./meals.js";
+import { addPantry, addToList, fromPantry } from "./pantry.js";
+import { ACTIVITIES, burnedKcal, dayBurn, fromProduct, makePlan, planSlots, remindersIcs, swapMeal, validBarcode } from "./plan.js";
 import { calorieChart, lineChart } from "./charts.js";
-import { MEASURES, REMINDERS, activityCard, aiCard, challengesView, measuresView, planView, remindersCard, shoppingText } from "./extras.js";
+import { MEASURES, REMINDERS, activityCard, aiCard, challengesView, layoutFields, measuresView, planView, remindersCard, shoppingText, waterCard } from "./extras.js";
 import { $, $$, Html, bar, clock, day, fmt, h, icon, n0, option, seg, uid } from "./ui.js";
 
 const byTime = (a, b) => (a.date + a.time).localeCompare(b.date + b.time);
@@ -11,12 +12,14 @@ const byTime = (a, b) => (a.date + a.time).localeCompare(b.date + b.time);
 /* ---------- Veri (yalnızca bu cihazda) ---------- */
 const KEY = "fitbetter";
 const empty = () => ({ profile: null, targets: null, meals: [], water: {}, cup: 200, waterGoal: 2000, weights: [], fastHours: 0, chat: [],
-  activities: [], addBurn: false, measures: [], challenges: {}, plan: null, shopped: [] });
+  activities: [], addBurn: false, measures: [], challenges: {}, plan: null, shopped: [],
+  layout: { main: 3, snack: 1 }, pantry: [], shopExtra: [] });
 let state = load();
 
 function load() {
   try {
-    return { ...empty(), ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+    const s = { ...empty(), ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+    return { ...s, layout: validLayout(s.layout) };
   } catch {
     return empty();
   }
@@ -45,6 +48,7 @@ let date = L.dateKey();
 let aiOn = false;
 let serverAi = false; // Uygulama kendi sunucusunda ve anahtarı .env içindeyse true
 let planDay = 0;
+let planTab = "hafta"; // hafta | dolap | liste
 let progressTab = "ozet";
 let range = 7;
 let measureKey = "bel";
@@ -108,7 +112,7 @@ async function post(url, body, signal) {
 
 /* ---------- Ekranlar ---------- */
 const TABS = [["bugun", "Bugün", "today"], ["plan", "Plan", "plan"], ["ekle", "Ekle", "plus"], ["ilerleme", "İlerleme", "chart"], ["koc", "Koç", "chat"]];
-const VIEWS = { bugun: todayView, plan: () => planView(state, planDay), ilerleme: progressView, koc: coachView, ayarlar: settingsView };
+const VIEWS = { bugun: todayView, plan: () => planView(state, planDay, planTab, aiOn), ilerleme: progressView, koc: coachView, ayarlar: settingsView };
 
 function render() {
   const ready = Boolean(state.profile);
@@ -208,10 +212,7 @@ function todayView() {
         ${meals.length ? h`<ul class="meals">${meals.map(mealRow)}</ul>`
           : h`<p class="muted">Henüz kayıt yok. ${aiOn ? "Tabağının fotoğrafını çek ya da ne yediğini yaz." : "Listeden arayarak öğün ekleyebilirsin."}</p>`}</section>
       ${isToday && ideasCard()}
-      <section class="card stack"><div class="row between"><div><h2>Su</h2><p class="num muted">${n0(water)} / ${n0(state.waterGoal)} ml</p></div>
-        <div class="row"><button class="icon" data-act="water-" aria-label="${state.cup} ml azalt" ${!water && "disabled"}>${icon("minus")}</button>
-        <button class="btn num" data-act="water+">+${state.cup} ml</button></div></div>
-        <div class="bar"><i style="width:${Math.min(100, (water / state.waterGoal) * 100)}%;background:var(--water)"></i></div></section>
+      ${waterCard(state, date)}
       ${activityCard(state, date)}
       ${isToday && state.fastHours > 0 && h`<section class="card stack"><div class="row between"><h2>Son öğünden beri</h2><strong class="num" id="fast-time"></strong></div>
         <div class="bar"><i id="fast-bar" style="background:var(--brand-text);width:0"></i></div><p class="small muted" id="fast-note"></p></section>`}
@@ -219,23 +220,40 @@ function todayView() {
 }
 
 const PLAN_TEXT = { ver: "kilo verme", koru: "kilo koruma", al: "kilo alma" };
-/** Hedef kiloya göre kendiliğinden gelen öğün önerileri (yapay zekâ kullanmaz). */
+const STATUS = { eaten: "Kaydedildi", missed: "Kayıt yok" };
+/** Günün her öğünü için hedef kiloya göre bir öneri (yapay zekâ kullanmaz). Sayı, seçilen öğün düzeninden gelir. */
 function ideasCard() {
-  const p = state.profile, todayMeals = state.meals.filter((m) => m.date === L.dateKey());
-  const r = pickMeals({ profile: p, targets: dayTargets(L.dateKey()), todayMeals, hour: new Date().getHours(), page: ideaPage });
-  picks = r.meals;
+  const p = state.profile, today = L.dateKey(), todayMeals = state.meals.filter((m) => m.date === today), d = new Date();
+  const planDayToday = state.plan?.days.find((x) => x.date === today);
+  const planned = planDayToday ? Object.fromEntries(Object.entries(planDayToday.meals).filter(([, m]) => m).map(([id, m]) => [id, m.name])) : {};
+  const now = d.getHours() * 60 + d.getMinutes(), current = slotAt(now, mealSlots(state.layout));
+  const r = dayMenu({ profile: p, targets: dayTargets(today), todayMeals, now, layout: state.layout, page: ideaPage, planned });
+  // Sıradaki öğün şimdiki saatle, ilerideki öğün kendi saatiyle kaydedilir; böylece doğru öğüne düşer.
+  picks = r.rows.filter((x) => x.pick).map((x) => ({ ...x.pick, time: x.night || r.rows.indexOf(x) === current ? clock() : x.slot.time }));
   const check = r.limits.unknown.length ? `Şunu hazır öğünlerde süzemiyoruz: ${r.limits.unknown.join(", ")}. İçindekileri kontrol et.`
     : p.allergies ? "Alerjin için içindekileri kendin de kontrol et." : "";
-  return h`<section class="card stack"><div class="row between"><div class="grow"><h2>${r.slot.label} önerileri</h2>
-      <p class="small muted">${p.targetWeight ? `${fmt(p.targetWeight)} kg hedefin` : `${PLAN_TEXT[r.goal]} hedefin`.replace(/^k/, "K")} için yaklaşık ${n0(r.budget)} kcal</p></div>
-      ${r.pages > 1 && h`<button class="btn" data-act="more-picks">Başka öner</button>`}</div>
-    ${picks.length ? h`<ul class="meals">${picks.map((m, i) => h`<li><button class="meal" data-pick="${i}"><span class="grow"><b>${m.name}</b>
-      <span class="small muted" style="display:block">${m.items.map((it) => `${it.name.split(",")[0]} ${n0(it.grams)} g`).join(", ")}</span></span>
-      <span class="num nowrap" style="text-align:right">${n0(m.total.kcal)} kcal<br><span class="small muted">${n0(m.total.protein)} g protein</span></span></button></li>`)}</ul>`
-      : h`<p class="muted">Alerji ve tercihlerine uyan hazır öğün bulamadık.</p>`}
+  const { main, snack } = state.layout;
+  const row = (x) => {
+    const head = h`<span class="small muted">${x.slot.label}${x.slot.time && h`, <span class="num">${x.slot.time}</span>`}${x.planned && " · planından"}</span>`;
+    if (x.status !== "open") return h`<li class="menu-row ${x.status}"><span class="grow">${head}<b class="clip">${x.eaten.map((m) => m.name).join(", ") || STATUS.missed}</b></span>
+      ${x.status === "eaten" && h`<span class="small ok nowrap">${icon("check")} ${STATUS.eaten}</span>`}</li>`;
+    if (!x.pick) return h`<li class="menu-row"><span class="grow">${head}<span class="muted">Uygun hazır öğün yok.</span></span></li>`;
+    const i = picks.findIndex((m) => m.name === x.pick.name);
+    return h`<li><button class="meal" data-pick="${i}"><span class="grow">${head}<b>${x.pick.name}</b>
+      <span class="small muted" style="display:block">${x.pick.items.map((it) => `${it.name.split(",")[0]} ${n0(it.grams)} g`).join(", ")}</span></span>
+      <span class="num nowrap" style="text-align:right">${n0(x.pick.total.kcal)} kcal<br><span class="small muted">${n0(x.pick.total.protein)} g protein</span></span></button></li>`;
+  };
+  const anyOpen = r.rows.some((x) => x.status === "open");
+  return h`<section class="card stack"><div class="row between"><div class="grow"><h2>Bugünün öğün önerileri</h2>
+      <p class="small muted">${p.targetWeight ? `${fmt(p.targetWeight)} kg hedefin` : `${PLAN_TEXT[r.goal]} hedefin`.replace(/^k/, "K")} için, günde ${main} ana${snack ? ` ve ${snack} ara` : ""} öğün</p></div>
+      ${picks.length > 0 && h`<button class="btn" data-act="more-picks">Başka öner</button>`}</div>
+    <ul class="meals">${r.rows.map(row)}</ul>
+    ${!anyOpen && h`<p class="small muted">Bugünkü öğünlerin tamam.</p>`}
+    ${picks.length > 0 && h`<p class="small muted">Öneriye dokunursan kaydetmeden önce miktarları değiştirebilirsin.</p>`}
     ${check && h`<p class="small muted">${check}</p>`}
-    ${!p.targetWeight && h`<button class="btn citrus" data-nav="ayarlar">Hedef kilonu ekle</button>`}
-    ${aiOn && h`<button class="btn" data-act="suggest">Evdeki malzemelerle tarif öner</button>`}</section>`;
+    <div class="row wrap"><button class="btn" data-nav="ayarlar" data-goto="layout-card">Öğün sayısını değiştir</button>
+      <button class="btn" data-nav="plan" data-pview="dolap">Elimdekilerle tarif bul</button></div>
+    ${!p.targetWeight && h`<button class="btn citrus" data-nav="ayarlar">Hedef kilonu ekle</button>`}</section>`;
 }
 
 /** Oruç sayacını günceller. */
@@ -313,6 +331,9 @@ function settingsView() {
         <label>Protein (g)<input name="protein" inputmode="numeric" required value="${t.protein}"></label></div>
       <p class="small muted">Yağ (${t.fat} g) ve karbonhidrat (${t.carbs} g) kalan kaloriden hesaplanır.</p>
       <p class="error" role="alert" hidden></p><button class="btn primary">Hedefi kaydet</button></form>
+    <form class="card stack" data-form="layout" id="layout-card"><h2>Öğün düzeni</h2>
+      <p class="small muted">Günde kaç ana ve ara öğün yediğini seç. Bugünkü öneriler ve haftalık plan bu sayıya göre hazırlanır.</p>
+      ${layoutFields(state.layout)}<button class="btn primary">Kaydet</button></form>
     <form class="card stack" data-form="habits"><h2>Su, oruç ve hareket</h2>
       <div class="two"><label>Bardak (ml)<input name="cup" inputmode="numeric" required value="${state.cup}"></label>
         <label>Su hedefi (ml)<input name="waterGoal" inputmode="numeric" required value="${state.waterGoal}"></label></div>
@@ -527,7 +548,7 @@ function ideasStep() {
       <button class="btn wide ${!ideas && "primary"}" data-act="get-ideas">${ideas ? "Yeni fikirler getir" : "Fikir getir"}</button>`}
     ${ideas?.map((x, i) => h`<article class="card stack"><div><h3>${x.title}</h3><p class="small muted num">${n0(x.kcal)} kcal, ${n0(x.protein)} g protein, ${n0(x.minutes)} dk</p></div><p>${x.why}</p>
       <details><summary>Tarif</summary><ul>${x.ingredients.map((s) => h`<li>${s}</li>`)}</ul><br><ol>${x.steps.map((s) => h`<li>${s}</li>`)}</ol></details>
-      <button class="btn" data-idea="${i}">Öğün olarak ekle</button></article>`)}
+      <div class="row wrap"><button class="btn" data-idea="${i}">Öğün olarak ekle</button><button class="btn" data-act="idea-shop" data-i="${i}">Malzemeleri listeye ekle</button></div></article>`)}
     ${ideas && state.profile.allergies && h`<p class="small muted">Alerjin için malzemeleri ve etiketleri kendin de kontrol et.</p>`}`;
 }
 
@@ -645,7 +666,7 @@ function context() {
   return [
     `Şu an: ${today} ${clock()}`,
     `Profil: ${p.sex === "kadin" ? "kadın" : "erkek"}, ${p.age} yaş, ${p.height} cm, ${p.weight} kg, hedef: ${PLAN_TEXT[L.goalOf(p)]}${p.targetWeight && !p.pregnant ? `, hedef kilo ${fmt(p.targetWeight)} kg` : ""}${p.pregnant ? ", hamile veya emziriyor" : ""}`,
-    `Alerjiler: ${p.allergies || "yok"}. Beslenme tercihi: ${p.diet || "yok"}`,
+    `Alerjiler: ${p.allergies || "yok"}. Beslenme tercihi: ${p.diet || "yok"}. Öğün düzeni: günde ${state.layout.main} ana, ${state.layout.snack} ara öğün`,
     `Günlük hedef: ${line(t)}`,
     `Bugün yenen: ${line(s)}`,
     `Kalan: ${line(left)}`,
@@ -695,6 +716,7 @@ async function ask(question) {
 }
 
 /* ---------- Olaylar ---------- */
+const pantryRecipe = (name) => fromPantry({ pantry: state.pantry, profile: state.profile, targets: state.targets, limit: 99 }).find((m) => m.name === name);
 function setWater(delta) {
   state.water[date] = Math.max(0, (state.water[date] ?? 0) + delta);
   save();
@@ -713,7 +735,51 @@ const ACTS = {
   "water+": () => setWater(state.cup),
   "water-": () => setWater(-state.cup),
   "more-picks"() { ideaPage++; render(); },
-  suggest() { draft = { step: "ideas", pantry: "" }; drawSheet(); sheet.showModal(); },
+  suggest() { draft = { step: "ideas", pantry: state.pantry.join(", ") }; drawSheet(); sheet.showModal(); },
+  "idea-shop"(b) {
+    state.shopExtra = addToList(state.shopExtra, draft.ideas[b.dataset.i].ingredients.map((x) => x.slice(0, 60)));
+    save();
+    toast("Malzemeler alışveriş listesine eklendi.");
+  },
+  "pantry-add"(b) { state.pantry = addPantry(state.pantry, b.dataset.name); save(); render(); },
+  "pantry-rm"(b) { state.pantry = state.pantry.filter((x) => x !== b.dataset.name); save(); render(); },
+  "pantry-clear"() {
+    const old = state.pantry;
+    state.pantry = [];
+    save();
+    render();
+    toast("Malzemeler temizlendi.", () => { state.pantry = old; save(); render(); });
+  },
+  "pantry-eat"(b) {
+    const m = pantryRecipe(b.dataset.name);
+    if (!m) return;
+    const time = clock();
+    draft = { step: "review", text: "", date: L.dateKey(), time, name: m.name, items: structuredClone(m.items) };
+    drawSheet();
+    sheet.showModal();
+  },
+  "pantry-shop"(b) {
+    const m = pantryRecipe(b.dataset.name);
+    if (!m) return;
+    state.shopExtra = addToList(state.shopExtra, m.missing);
+    save();
+    render();
+    toast(`${m.missing.join(", ")} listeye eklendi.`);
+  },
+  "shop-rm"(b) {
+    const name = b.dataset.name;
+    state.shopExtra = state.shopExtra.filter((x) => x !== name);
+    state.shopped = state.shopped.filter((x) => x !== name);
+    save();
+    render();
+  },
+  "shop-clean"() {
+    const n = state.shopExtra.filter((x) => state.shopped.includes(x)).length;
+    state.shopExtra = state.shopExtra.filter((x) => !state.shopped.includes(x));
+    save();
+    render();
+    toast(`${n} ürün listeden silindi.`);
+  },
   "get-ideas"() {
     const d = draft;
     d.pantry = $("#pantry").value;
@@ -748,7 +814,7 @@ const ACTS = {
     toast("Hareket silindi.", () => { state.activities = old; save(); render(); });
   },
   "plan-eat"(b) {
-    const slot = PLAN_SLOTS.find((x) => x.id === b.dataset.slot), { name, items } = state.plan.days[planDay].meals[slot.id], now = clock();
+    const slot = planSlots(state.plan).find((x) => x.id === b.dataset.slot), { name, items } = state.plan.days[planDay].meals[slot.id], now = clock();
     draft = { step: "review", text: "", date: L.dateKey(), time: slot.time < now ? slot.time : now, name, items: structuredClone(items) };
     drawSheet();
     sheet.showModal();
@@ -807,7 +873,8 @@ const ACTS = {
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
-  const { nav, act, edit, tab, food, again, rm, ask: question, idea, pick, own, goto, ptab, range: days, day: dayIndex } = b.dataset;
+  const { nav, act, edit, tab, food, again, rm, ask: question, idea, pick, own, goto, ptab, range: days, day: dayIndex, pview, water, glass } = b.dataset;
+  if (pview) planTab = pview;
   if (nav === "ekle") openAdd();
   else if (nav) {
     if (sheet.open) sheet.close();
@@ -827,11 +894,17 @@ document.addEventListener("click", (e) => {
   else if (question) ask(question);
   else if (own) { draft.items.push(structuredClone(ownFoods().find((f) => f.name === own))); draft.step = "review"; drawSheet(); }
   else if (ptab) { progressTab = ptab; render(); }
+  else if (pview) { render(); scrollTo(0, 0); }
+  else if (water) setWater(+water);
+  else if (glass) {
+    const i = +glass, cur = state.water[date] ?? 0;
+    setWater((cur >= (i + 1) * state.cup ? i * state.cup : (i + 1) * state.cup) - cur);
+  }
   else if (days) { range = +days; render(); }
   else if (dayIndex) { planDay = +dayIndex; render(); }
   else if (pick) {
-    const { name, items } = picks[pick];
-    draft = { step: "review", text: "", time: clock(), date: L.dateKey(), name, items: structuredClone(items) };
+    const { name, items, time } = picks[pick];
+    draft = { step: "review", text: "", time, date: L.dateKey(), name, items: structuredClone(items) };
     drawSheet();
     sheet.showModal();
   }
@@ -880,20 +953,25 @@ function validBackup(b) {
 function cleanExtras(b) {
   const isDay = (d) => /^\d{4}-\d\d-\d\d$/.test(d), list = (v, ok) => (Array.isArray(v) ? v.filter(ok) : []);
   const planOk = Array.isArray(b.plan?.days) && b.plan.days.length === 7
-    && b.plan.days.every((d) => isDay(d.date) && PLAN_SLOTS.every(({ id }) => d.meals?.[id] === null || Array.isArray(d.meals?.[id]?.items)));
+    && b.plan.days.every((d) => isDay(d.date) && (Array.isArray(b.plan.slots) ? b.plan.slots : planSlots(b.plan)).every(({ id }) => d.meals?.[id] === null || Array.isArray(d.meals?.[id]?.items)));
   return {
     activities: list(b.activities, (a) => isDay(a.date) && a.min > 0 && Number.isFinite(a.kcal)),
     measures: list(b.measures, (m) => isDay(m.date)),
     challenges: Object.fromEntries(Object.entries(b.challenges ?? {}).filter(([, c]) => isDay(c?.start) && Array.isArray(c.marks))),
-    plan: planOk ? b.plan : null, shopped: list(b.shopped, (x) => typeof x === "string"), chat: list(b.chat, (m) => typeof m.content === "string"),
+    plan: planOk ? b.plan : null, shopped: list(b.shopped, (x) => typeof x === "string"),
+    layout: validLayout(b.layout), pantry: list(b.pantry, (x) => typeof x === "string").slice(0, 60), shopExtra: list(b.shopExtra, (x) => typeof x === "string"), chat: list(b.chat, (m) => typeof m.content === "string"),
   };
 }
 $("#view").addEventListener("change", async (e) => {
   const input = e.target;
   if (input.id === "measure-key") { measureKey = input.value; return render(); }
   if (input.dataset.shop) {
-    state.shopped = input.checked ? [...state.shopped, input.dataset.shop] : state.shopped.filter((x) => x !== input.dataset.shop);
-    return save();
+    const name = input.dataset.shop;
+    state.shopped = input.checked ? [...state.shopped, name] : state.shopped.filter((x) => x !== name);
+    save();
+    // Elle eklenenler işaretlenince "Alınanları sil" düğmesi görünsün.
+    if (state.shopExtra.includes(name)) { render(); $(`[data-shop="${CSS.escape(name)}"]`)?.focus(); }
+    return;
   }
   if (input.id !== "import-file" || !input.files[0]) return;
   const data = await input.files[0].text().then(JSON.parse).catch(() => null);
@@ -961,9 +1039,29 @@ const FORMS = {
     toast(state.targets.kcal === before ? "Kilo kaydedildi." : `Kilo kaydedildi. Yeni günlük hedefin ${n0(state.targets.kcal)} kcal.`);
   },
   chat(form) { ask(form.q.value); },
+  layout(form) {
+    state.layout = validLayout({ main: form.main.value, snack: form.snack.value });
+    ideaPage = 0;
+    save();
+    render();
+    toast(`Günde ${state.layout.main} ana${state.layout.snack ? `, ${state.layout.snack} ara` : ""} öğün için öneri yapılacak.`);
+  },
+  pantry(form) {
+    state.pantry = addPantry(state.pantry, form.item.value);
+    save();
+    render();
+    $("[data-form=pantry] input")?.focus();
+  },
+  "shop-add"(form) {
+    state.shopExtra = addToList(state.shopExtra, form.item.value.split(/[,;\n]/).map((x) => x.trim().slice(0, 60)).filter(Boolean));
+    save();
+    render();
+    $("[data-form=shop-add] input")?.focus();
+  },
   plan(form) {
     const start = L.dateKey();
-    state.plan = makePlan({ profile: state.profile, targets: state.targets, style: form.style.value, start, seed: Date.now() });
+    state.layout = validLayout({ main: form.main.value, snack: form.snack.value });
+    state.plan = makePlan({ profile: state.profile, targets: state.targets, style: form.style.value, start, seed: Date.now(), layout: state.layout });
     state.shopped = [];
     planDay = 0;
     save();
