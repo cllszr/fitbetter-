@@ -1,0 +1,19 @@
+{
+  "name": "eat-fitbetter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js",
+    "dev": "node --env-file-if-exists=.env --watch server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
+    "express": "^5.3.0",
+    "zod": "^4.6.7"
+  }
+}
