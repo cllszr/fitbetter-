@@ -4,7 +4,8 @@ import { dayMenu, mealSlots, slotAt, validLayout } from "./meals.js";
 import { addPantry, addToList, fromPantry } from "./pantry.js";
 import { ACTIVITIES, burnedKcal, dayBurn, fromProduct, makePlan, planSlots, remindersIcs, swapMeal, validBarcode } from "./plan.js";
 import { calorieChart, lineChart } from "./charts.js";
-import { MEASURES, REMINDERS, activityCard, aiCard, challengesView, layoutFields, measuresView, planView, remindersCard, shoppingText, waterCard } from "./extras.js";
+import { METRICS, addBody, cleanMeasures, daily, editBody, history, metric, removeBody } from "./body.js";
+import { REMINDERS, activityCard, aiCard, bodyView, challengesView, layoutFields, planView, remindersCard, shoppingText, waterCard } from "./extras.js";
 import { $, $$, Html, bar, clock, day, fmt, h, icon, n0, option, seg, uid } from "./ui.js";
 
 const byTime = (a, b) => (a.date + a.time).localeCompare(b.date + b.time);
@@ -51,7 +52,7 @@ let planDay = 0;
 let planTab = "hafta"; // hafta | dolap | liste
 let progressTab = "ozet";
 let range = 7;
-let measureKey = "bel";
+let measureKey = "kilo"; // Beden sekmesinde grafiği ve geçmişi görünen ölçü
 
 /* Cihaza kaydedilen kişisel API anahtarı; yedeğe girmesin diye ayrı durur. */
 const AI_KEY = "fitbetter-ai";
@@ -293,20 +294,21 @@ function planCard() {
 function summaryView() {
   const days = Array.from({ length: range }, (_, i) => L.dayTotals(state.meals, L.shiftDay(L.dateKey(), -i))).filter((t) => t.kcal > 0);
   const avg = (k) => (days.length ? n0(days.reduce((s, t) => s + t[k], 0) / days.length) : "–");
-  const todayKg = state.weights.find((w) => w.date === L.dateKey())?.kg;
+  const kilos = history(state, "kilo"), todayKg = kilos.findLast((w) => w.date === L.dateKey())?.v;
   return h`${planCard()}
     <section class="card stack"><div class="row between"><h2>Kalori</h2><div class="grow" style="max-width:190px">${seg("range", [[7, "7 gün"], [30, "30 gün"]], range)}</div></div>
       <div class="stats"><div><strong class="num">${L.streak(state.meals)}</strong><span class="small muted">gün üst üste kayıt</span></div>
         <div><strong class="num">${avg("kcal")}</strong><span class="small muted">ortalama kcal</span></div>
         <div><strong class="num">${avg("protein")}</strong><span class="small muted">ortalama protein (g)</span></div></div>
       ${calorieChart(state, range)}</section>
-    <section class="card stack"><h2>Kilo (kg)</h2>${lineChart({ points: state.weights.map((w) => ({ date: w.date, v: w.kg })), unit: "kg", target: state.profile.targetWeight })}
+    <section class="card stack"><h2>Kilo (kg)</h2>${lineChart({ points: daily(kilos), unit: "kg", target: state.profile.targetWeight })}
       <form class="row end" data-form="weight"><label class="grow">Bugünkü kilo<input name="kg" inputmode="decimal" required value="${todayKg && fmt(todayKg)}"></label>
-        <button class="btn primary">Kaydet</button></form></section>`;
+        <button class="btn primary">Kaydet</button></form>
+      <button class="btn" data-act="weight-history">Kilo geçmişi ve ölçüler</button></section>`;
 }
 function progressView() {
-  const body = { ozet: summaryView, olcu: () => measuresView(state, measureKey), hedef: () => challengesView(state) }[progressTab]();
-  return h`<div class="page"><h1>İlerleme</h1>${seg("ptab", [["ozet", "Özet"], ["olcu", "Ölçüler"], ["hedef", "Meydan oku"]], progressTab)}${body}</div>`;
+  const body = { ozet: summaryView, olcu: () => bodyView(state, measureKey), hedef: () => challengesView(state) }[progressTab]();
+  return h`<div class="page"><h1>İlerleme</h1>${seg("ptab", [["ozet", "Özet"], ["olcu", "Beden"], ["hedef", "Meydan oku"]], progressTab)}${body}</div>`;
 }
 
 const aiNotice = () => h`<div class="notice stack"><p><b>Yapay zekâ kapalı.</b> Açmak için kendi API anahtarını ekle. Listeden ve barkodla öğün eklemek anahtarsız çalışır.</p><button class="btn citrus" data-nav="ayarlar" data-goto="ai-card">Anahtar ekle</button></div>`;
@@ -385,7 +387,7 @@ const sheetHead = (title) => h`<div class="row between"><h2 id="sheet-title">${t
 const draftError = () => draft.error && h`<p class="error" role="alert">${draft.error}</p>`;
 
 function drawSheet() {
-  const body = { input: inputStep, busy: busyStep, review: reviewStep, ideas: ideasStep, activity: activityStep }[draft.step];
+  const body = { input: inputStep, busy: busyStep, review: reviewStep, ideas: ideasStep, activity: activityStep, log: logStep }[draft.step];
   stopCam();
   sheet.innerHTML = h`<div class="sheet">${body()}</div>`;
   if (draft.step === "activity") drawBurn();
@@ -479,6 +481,16 @@ function lookUp(code) {
   });
 }
 
+/** Geçmişteki tek kilo veya ölçü kaydını düzeltme. */
+function logStep() {
+  const m = metric(draft.key), today = L.dateKey();
+  return h`${sheetHead(`${m.label} kaydı`)}<form class="stack" data-form="log" autocomplete="off"><div class="two">
+      <label>${m.label} (${m.unit})<input name="v" inputmode="decimal" required value="${fmt(draft.v)}"></label>
+      <label>Tarih<input type="date" name="date" required max="${today}" value="${draft.date}"></label></div>
+    <p class="small muted">Bu, seçtiğin kaydı düzeltir. Yeni bir ölçüm için Beden ekranındaki formu kullan.</p>
+    <p class="error" role="alert" hidden></p>
+    <div class="row"><button type="button" class="btn danger" data-act="del-log">Sil</button><button class="btn primary grow">Kaydet</button></div></form>`;
+}
 function activityStep() {
   return h`${sheetHead("Hareket ekle")}<form class="stack" data-form="activity"><label>Ne yaptın?<select name="name">${ACTIVITIES.map((a) => option(a.name, a.name, draft.name))}</select></label>
     <label>Süre (dakika)<input name="min" inputmode="numeric" required value="30"></label><p class="num" id="burned"></p>
@@ -857,6 +869,14 @@ const ACTS = {
   delete() { deleteMeal(draft.id); },
   scan,
   "add-activity"() { draft = { step: "activity", name: state.activities.at(-1)?.name }; drawSheet(); sheet.showModal(); },
+  "weight-history"() { progressTab = "olcu"; measureKey = "kilo"; render(); $("#body-history").scrollIntoView(); },
+  "del-log"() {
+    const { weights, measures } = state, { key, i } = draft;
+    setBody(removeBody(state, key, i));
+    sheet.close();
+    render();
+    toast("Kayıt silindi.", () => { setBody({ weights, measures }); render(); });
+  },
   "del-activity"(b) {
     const old = state.activities;
     state.activities = old.filter((a) => a.id !== b.dataset.id);
@@ -924,7 +944,7 @@ const ACTS = {
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
-  const { nav, act, edit, tab, food, again, rm, ask: question, idea, pick, own, goto, ptab, range: days, day: dayIndex, pview, water, glass, web, cfood } = b.dataset;
+  const { nav, act, edit, tab, food, again, rm, ask: question, idea, pick, own, goto, ptab, range: days, day: dayIndex, pview, water, glass, web, cfood, log } = b.dataset;
   if (pview) planTab = pview;
   if (nav === "ekle") openAdd();
   else if (nav) {
@@ -951,6 +971,12 @@ document.addEventListener("click", (e) => {
   else if (question) ask(question);
   else if (own) { draft.items.push(structuredClone(ownFoods().find((f) => f.name === own))); draft.step = "review"; drawSheet(); }
   else if (ptab) { progressTab = ptab; render(); }
+  else if (log) {
+    const { i, v, date: d } = history(state, measureKey).find((x) => x.i === +log);
+    draft = { step: "log", key: measureKey, i, v, date: d };
+    drawSheet();
+    sheet.showModal();
+  }
   else if (pview) { render(); scrollTo(0, 0); }
   else if (water) setWater(+water);
   else if (glass) {
@@ -1013,7 +1039,7 @@ function cleanExtras(b) {
     && b.plan.days.every((d) => isDay(d.date) && (Array.isArray(b.plan.slots) ? b.plan.slots : planSlots(b.plan)).every(({ id }) => d.meals?.[id] === null || Array.isArray(d.meals?.[id]?.items)));
   return {
     activities: list(b.activities, (a) => isDay(a.date) && a.min > 0 && Number.isFinite(a.kcal)),
-    measures: list(b.measures, (m) => isDay(m.date)),
+    measures: cleanMeasures(b.measures),
     challenges: Object.fromEntries(Object.entries(b.challenges ?? {}).filter(([, c]) => isDay(c?.start) && Array.isArray(c.marks))),
     customFoods: list(b.customFoods, (f) => typeof f?.name === "string" && f.portion > 0 && ["kcal", "protein", "carbs", "fat"].every((k) => Number.isFinite(f[k]))),
     plan: planOk ? b.plan : null, shopped: list(b.shopped, (x) => typeof x === "string"),
@@ -1042,13 +1068,20 @@ $("#view").addEventListener("change", async (e) => {
   toast("Yedek yüklendi.");
 });
 
-function setWeight(kg) {
-  const today = L.dateKey();
-  state.weights = [...state.weights.filter((w) => w.date !== today), { date: today, kg }].sort((a, b) => a.date.localeCompare(b.date));
-  state.profile.weight = kg;
-  // Elle kalori belirlenmediyse hedef, yeni kiloya göre güncellenir.
-  if (!state.targets.manual) state.targets = L.computeTargets(state.profile);
+/** Kilo ve ölçü geçmişini kaydeder. Profil kilosu ve kalori hedefi her zaman en yeni kilo kaydına uyar. */
+function setBody(next) {
+  Object.assign(state, next);
+  const kg = history(state, "kilo").at(-1)?.v;
+  if (kg && kg !== state.profile.weight) {
+    state.profile.weight = kg;
+    // Elle kalori belirlenmediyse hedef, yeni kiloya göre güncellenir.
+    if (!state.targets.manual) state.targets = L.computeTargets(state.profile);
+  }
+  save();
 }
+const goalNote = (before) => (state.targets.kcal === before ? "" : ` Yeni günlük hedefin ${n0(state.targets.kcal)} kcal.`);
+/** Formdaki tarihi denetler; geçersizse null. */
+const pastDay = (v) => (/^\d{4}-\d\d-\d\d$/.test(v) && v >= "2000-01-01" && v <= L.dateKey() ? v : null);
 function applyProfile(form) {
   const p = readProfile(form);
   if (!p) return;
@@ -1057,7 +1090,7 @@ function applyProfile(form) {
   state.profile = p;
   ideaPage = 0;
   state.targets = L.computeTargets(p);
-  if (weightChanged) setWeight(p.weight);
+  if (weightChanged) setBody(addBody(state, { kilo: p.weight }, L.dateKey(), clock()));
   if (p.pregnant) state.fastHours = 0;
   save();
   render();
@@ -1091,10 +1124,9 @@ const FORMS = {
     const kg = L.num(form.kg.value);
     if (!(kg >= 30 && kg <= 300)) return toast("Kiloyu 30-300 kg arasında gir.");
     const before = state.targets.kcal;
-    setWeight(kg);
-    save();
+    setBody(addBody(state, { kilo: Math.round(kg * 10) / 10 }, L.dateKey(), clock()));
     render();
-    toast(state.targets.kcal === before ? "Kilo kaydedildi." : `Kilo kaydedildi. Yeni günlük hedefin ${n0(state.targets.kcal)} kcal.`);
+    toast(`Kilo kaydedildi.${goalNote(before)}`);
   },
   chat(form) { ask(form.q.value); },
   layout(form) {
@@ -1140,20 +1172,30 @@ const FORMS = {
     if (!validBarcode(code)) { draft.code = code; return fail("Bu numara geçerli bir barkod değil. Rakamları kontrol et."); }
     lookUp(code);
   },
-  measures(form) {
-    const entry = { date: L.dateKey() };
-    for (const [k, label] of MEASURES) {
-      if (!form[k].value.trim()) continue;
-      const v = L.num(form[k].value);
-      if (!(v >= 10 && v <= 250)) return showError(form, `${label}: 10-250 cm arasında gir.`);
-      entry[k] = v;
+  body(form) {
+    const values = {}, d = pastDay(form.date.value), before = state.targets.kcal;
+    for (const { id, label, unit, min, max } of METRICS) {
+      if (!form[id].value.trim()) continue;
+      const v = Math.round(L.num(form[id].value) * 10) / 10;
+      if (!(v >= min && v <= max)) return showError(form, `${label}: ${min}-${max} ${unit} arasında gir.`);
+      values[id] = v;
     }
-    state.measures = state.measures.filter((m) => m.date !== entry.date);
-    if (Object.keys(entry).length > 1) state.measures.push(entry);
-    state.measures.sort((a, b) => a.date.localeCompare(b.date));
-    save();
+    const ids = Object.keys(values);
+    if (!ids.length) return showError(form, "En az bir değer gir.");
+    if (!d) return showError(form, "Bugün veya geçmiş bir tarih seç.");
+    setBody(addBody(state, values, d, d === L.dateKey() ? clock() : undefined));
+    if (!ids.includes(measureKey)) measureKey = ids[0];
     render();
-    toast("Ölçüler kaydedildi.");
+    toast(`Geçmişe eklendi.${goalNote(before)}`);
+  },
+  log(form) {
+    const { key, i } = draft, { label, unit, min, max } = metric(key), v = Math.round(L.num(form.v.value) * 10) / 10, d = pastDay(form.date.value), before = state.targets.kcal;
+    if (!(v >= min && v <= max)) return showError(form, `${label}: ${min}-${max} ${unit} arasında gir.`);
+    if (!d) return showError(form, "Bugün veya geçmiş bir tarih seç.");
+    setBody(editBody(state, key, i, v, d));
+    sheet.close();
+    render();
+    toast(`Kayıt düzeltildi.${goalNote(before)}`);
   },
   async ai(form) {
     const next = { key: form.key.value.trim() || myAi?.key, model: form.model.value }, btn = $(".primary", form);

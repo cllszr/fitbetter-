@@ -4,6 +4,7 @@ import { HOW } from "./recipes.js";
 import { CHALLENGES, STYLES, challengeProgress, dayBurn, planSlots, planTotals, shoppingList } from "./plan.js";
 import { MAIN_COUNTS, SNACK_COUNTS, mealSlots } from "./meals.js";
 import { INGREDIENTS, fromPantry, matches, shopName } from "./pantry.js";
+import { METRICS, daily, history, metric } from "./body.js";
 import { lineChart } from "./charts.js";
 import { Html, bar, day, fmt, h, icon, n0, option, seg } from "./ui.js";
 
@@ -75,8 +76,8 @@ function pantryView(state, aiOn) {
       ${pantry.length > 0 && h`<button class="btn" data-act="pantry-clear">Hepsini temizle</button>`}</section>
     ${pantry.length > 0 && h`<section class="card stack"><h2>Yapabileceklerin</h2>
       ${list.length ? h`<ul class="meals">${list.map(recipe)}</ul>` : h`<p class="muted">Bu malzemelerle eşleşen hazır tarif bulamadık. Birkaç malzeme daha ekle.</p>`}
-      ${state.profile.allergies && h`<p class="small muted">Alerjin için içindekileri kendin de kontrol et.</p>`}
-      ${aiOn && h`<button class="btn" data-act="suggest">Yapay zekâdan başka tarif iste</button>`}</section>`}`;
+      ${state.profile.allergies && h`<p class="small muted">Alerjin için içindekileri kendin de kontrol et.</p>`}</section>`}
+    ${aiOn && h`<button class="btn wide" data-act="suggest">Yapay zekâdan tarif iste</button>`}`;
 }
 
 /* ---------- Alışveriş listesi ---------- */
@@ -143,20 +144,32 @@ export function activityCard(state, date) {
       <button class="icon" data-act="del-activity" data-id="${a.id}" aria-label="${a.name}: sil">${icon("close")}</button></li>`)}</ul>`}</section>`;
 }
 
-/* ---------- Ölçüler ---------- */
-export const MEASURES = [["bel", "Bel"], ["kalca", "Kalça"], ["gogus", "Göğüs"], ["omuz", "Omuz"], ["kol", "Üst kol"], ["uyluk", "Uyluk"]];
-export function measuresView(state, key) {
-  const today = state.measures.find((m) => m.date === L.dateKey()) ?? {};
-  const points = (k) => state.measures.filter((m) => m[k]).map((m) => ({ date: m.date, v: m[k] }));
-  const rows = MEASURES.map(([k, label]) => [label, points(k)]).filter(([, p]) => p.length);
-  const change = (p) => (p.length < 2 ? "–" : `${p.at(-1).v > p[0].v ? "+" : ""}${fmt(p.at(-1).v - p[0].v)} cm`);
-  return h`<form class="card stack" data-form="measures"><h2>Bugünkü ölçüler (cm)</h2><p class="small muted">Yalnızca ölçtüklerini doldur. Haftada bir, aynı saatte ölçmek yeterli.</p>
-      <div class="three">${MEASURES.map(([k, label]) => h`<label>${label}<input name="${k}" inputmode="decimal" value="${today[k] && fmt(today[k])}"></label>`)}</div>
+/* ---------- Beden: kilo ve ölçüler ---------- */
+const signed = (d) => (Math.abs(d) < 0.05 ? "0" : `${d > 0 ? "+" : ""}${fmt(d)}`);
+export function bodyView(state, key) {
+  const today = L.dateKey(), m = metric(key), all = METRICS.map((x) => ({ ...x, list: history(state, x.id) })), filled = all.filter((x) => x.list.length);
+  const field = ({ id, label, unit, list }) => h`<label>${label} (${unit})<input name="${id}" inputmode="decimal" autocomplete="off">
+    <span class="small muted num">${list.length ? `Son: ${fmt(list.at(-1).v)}` : "Kayıt yok"}</span></label>`;
+  const list = all.find((x) => x.id === m.id).list;
+  const rows = list.map((x, k) => ({ ...x, diff: k ? x.v - list[k - 1].v : null })).reverse();
+  const row = (x) => h`<li><button data-log="${x.i}" aria-label="${day(x.date, { day: "numeric", month: "long", year: "numeric" })}, ${fmt(x.v)} ${m.unit}: düzenle">
+    <span>${day(x.date, { day: "numeric", month: "long", year: "numeric" })}${x.time && h`<br><span class="small muted num">${x.time}</span>`}</span>
+    <span class="num nowrap end"><b>${fmt(x.v)} ${m.unit}</b><br><span class="small muted">${x.diff === null ? "ilk kayıt" : `${signed(x.diff)} ${m.unit}`}</span></span></button></li>`;
+  return h`<form class="card stack" data-form="body" autocomplete="off"><h2>Yeni ölçüm</h2>
+      <p class="small muted">Yalnızca ölçtüklerini doldur. Her kayıt geçmişe eklenir, eskiler silinmez.</p>
+      <div class="two">${all.map(field)}</div>
+      <label>Tarih<input type="date" name="date" value="${today}" max="${today}" required></label>
       <p class="error" role="alert" hidden></p><button class="btn primary">Kaydet</button></form>
-    ${rows.length > 0 && h`<section class="card stack"><h2>Değişim</h2>
-      <table><thead><tr><th scope="col">Ölçü</th><th scope="col">Son</th><th scope="col">Başlangıçtan beri</th></tr></thead>
-        <tbody>${rows.map(([label, p]) => h`<tr><td>${label}</td><td>${fmt(p.at(-1).v)} cm</td><td>${change(p)}</td></tr>`)}</tbody></table>
-      <label>Grafik<select id="measure-key">${MEASURES.map(([k, l]) => option(k, l, key))}</select></label>${lineChart({ points: points(key), unit: "cm" })}</section>`}`;
+    ${filled.length > 0 && h`<section class="card stack"><h2>Güncel değerler</h2>
+      <table><thead><tr><th scope="col">Ölçü</th><th scope="col">Son</th><th scope="col">İlk kayda göre</th></tr></thead>
+        <tbody>${filled.map((x) => h`<tr><td>${x.label}</td><td>${fmt(x.list.at(-1).v)} ${x.unit}</td><td>${x.list.length > 1 ? `${signed(x.list.at(-1).v - x.list[0].v)} ${x.unit}` : "–"}</td></tr>`)}</tbody></table></section>`}
+    <section class="card stack" id="body-history"><h2>Grafik ve geçmiş</h2>
+      <label>Göster<select id="measure-key">${METRICS.map((x) => option(x.id, x.label, m.id))}</select></label>
+      ${list.length > 0 ? h`${lineChart({ points: daily(list), unit: m.unit, target: m.id === "kilo" ? state.profile.targetWeight : undefined })}
+        <h3>${m.label} geçmişi</h3><p class="small muted">Düzeltmek veya silmek için kayda dokun.</p>
+        <ul class="foods">${rows.slice(0, 10).map(row)}</ul>
+        ${rows.length > 10 && h`<details><summary>Daha eski ${rows.length - 10} kayıt</summary><ul class="foods">${rows.slice(10).map(row)}</ul></details>`}`
+        : h`<p class="muted">${m.label} için henüz kayıt yok.</p>`}</section>`;
 }
 
 /* ---------- Meydan okumalar ---------- */

@@ -203,3 +203,8 @@ summary { cursor: pointer; min-height: 32px; font-weight: 600; }
 .water-add .icon { background: var(--sunk); }
 .shop-row { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
 .foods .shop-row button { width: 44px; min-height: 44px; padding: 0; border: 0; justify-content: center; align-items: center; }
+
+/* ---------- Beden geçmişi ---------- */
+.foods .end { text-align: right; }
+input[type=date] { min-width: 0; -webkit-appearance: none; appearance: none; }
+label > .small { font-weight: 400; }
