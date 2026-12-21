@@ -69,7 +69,7 @@ test("alerjenler ve beslenme tercihi süzülür", () => {
 
 test("besin adıyla yazılan alerji o besini çıkarır, tanınmayan ifade bildirilir", () => {
   assert.ok(allPicks({ allergies: "çilek" }, 17).every((m) => m.items.every((i) => i.name !== "Çilek")));
-  assert.deepEqual(readLimits({ allergies: "çilek, mango", diet: "akdeniz" }).unknown, ["mango", "akdeniz"]);
+  assert.deepEqual(readLimits({ allergies: "çilek, pitaya", diet: "akdeniz" }).unknown, ["pitaya", "akdeniz"]);
   assert.deepEqual(readLimits({ allergies: "yok", diet: "" }).unknown, []);
 });
 

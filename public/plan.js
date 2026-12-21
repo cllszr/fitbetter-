@@ -137,7 +137,9 @@ export function fromProduct(p) {
   const kcal = val("energy-kcal_100g") ?? (val("energy_100g") === null ? null : Math.round(val("energy_100g") / 4.184));
   const protein = val("proteins_100g"), carbs = val("carbohydrates_100g"), fat = val("fat_100g");
   if ([kcal, protein, carbs, fat].some((v) => v === null || v < 0)) return null;
-  const title = p.product_name_tr || p.product_name || "Paketli ürün", brand = (p.brands ?? "").split(",")[0].trim();
+  // Arama servisi markaları dizi ve "xx:" önekiyle, ürün servisi virgüllü metin olarak verir.
+  const raw = (p.product_name_tr || p.product_name || "Paketli ürün").trim(), title = raw[0].toLocaleUpperCase("tr") + raw.slice(1);
+  const brand = String((Array.isArray(p.brands) ? p.brands[0] : (p.brands ?? "").split(",")[0]) ?? "").replace(/^[a-z]{2}:/, "").trim();
   const serving = +p.serving_quantity;
   return {
     name: (brand && !title.toLowerCase().includes(brand.toLowerCase()) ? `${brand} ${title}` : title).slice(0, 120),

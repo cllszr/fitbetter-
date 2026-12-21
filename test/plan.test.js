@@ -107,3 +107,11 @@ test("takvim dosyası günlük alarm içerir", () => {
   assert.match(ics, /DTSTART:20261220T083000\r\n/);
   assert.match(ics, /RRULE:FREQ=DAILY/);
 });
+
+test("arama servisinin ürün biçimi de okunur", () => {
+  const f = P.fromProduct({ product_name_tr: "karabuğday ekmeği", brands: ["xx:ridada"], nutriments: { "energy-kcal_100g": 208, proteins_100g: 7.6, carbohydrates_100g: 31.6, fat_100g: 5.7, fiber_100g: 7 } });
+  assert.equal(f.name, "ridada Karabuğday ekmeği");
+  assert.equal(f.portion, 100);
+  assert.equal(f.fiber, 7);
+  assert.equal(P.fromProduct({ product_name: "x", brands: [], nutriments: { "energy-kcal_100g": 100 } }), null);
+});

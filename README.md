@@ -51,7 +51,7 @@ Anahtar yalnızca o cihazın tarayıcısında durur. **API anahtarını asla kod
 | `public/plan.js` | Haftalık plan, hareket, meydan okuma, barkod ve hatırlatıcı hesapları |
 | `public/meals.js`, `recipes.js` | Hazır öğünler, tarifler, öğün düzeni (ana/ara öğün sayısı) ve günlük öneriler |
 | `public/pantry.js` | Eldeki malzemelerle tarif eşleştirme ve alışveriş listesine ekleme |
-| `public/foods.js` | Besin listesi (yaklaşık değerler) |
+| `public/foods.js` | Besin listesi (yaklaşık değerler); bulunmayanlar Open Food Facts aramasından kişisel listeye eklenir |
 | `test/` | Testler: `npm test` |
 
 Kayıtlar tarayıcının yerel deposunda tutulur; sunucuda veritabanı yoktur. Paketli ürün bilgileri [Open Food Facts](https://world.openfoodfacts.org) (ODbL) kaynağından gelir.

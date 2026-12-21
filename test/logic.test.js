@@ -76,3 +76,11 @@ test("besin listesi kendi içinde tutarlı", () => {
     assert.ok(Math.abs(est - f.kcal) <= Math.max(12, f.kcal * 0.18), `${f.name}: ${est} / ${f.kcal}`);
   }
 });
+
+test("besin listesi tekrarsız, değerler makul ve yaygın ekmekler var", async () => {
+  const { FOODS } = await import("../public/foods.js");
+  const names = FOODS.map((f) => f.name);
+  assert.equal(new Set(names).size, names.length);
+  for (const f of FOODS) assert.ok(f.portion > 0 && f.kcal >= 0 && f.kcal <= 900 && f.protein + f.carbs + f.fat <= 100.5 && f.fiber >= 0, f.name);
+  for (const n of ["Karabuğday ekmeği", "Çavdar ekmeği", "Kepekli ekmek", "Glutensiz ekmek", "Yufka"]) assert.ok(names.includes(n), n);
+});

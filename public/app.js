@@ -12,7 +12,7 @@ const byTime = (a, b) => (a.date + a.time).localeCompare(b.date + b.time);
 /* ---------- Veri (yalnızca bu cihazda) ---------- */
 const KEY = "fitbetter";
 const empty = () => ({ profile: null, targets: null, meals: [], water: {}, cup: 200, waterGoal: 2000, weights: [], fastHours: 0, chat: [],
-  activities: [], addBurn: false, measures: [], challenges: {}, plan: null, shopped: [],
+  activities: [], addBurn: false, customFoods: [], measures: [], challenges: {}, plan: null, shopped: [],
   layout: { main: 3, snack: 1 }, pantry: [], shopExtra: [] });
 let state = load();
 
@@ -347,7 +347,7 @@ function settingsView() {
     ${remindersCard()}
     <section class="card stack"><h2>Verilerim</h2>
       <p class="small muted">Kayıtların yalnızca bu tarayıcıda durur. Tarayıcı verilerini silersen kaybolur, bu yüzden ara sıra yedek al.</p>
-      <p class="small muted">Yapay zekâyı kullandığında fotoğrafın, yazdıkların ve günlük özetin Anthropic'e gönderilir. Sesle girişte konuşmanı tarayıcının kendi ses servisi yazıya çevirir. Barkod aradığında yalnızca barkod numarası Open Food Facts'e gider.</p>
+      <p class="small muted">Yapay zekâyı kullandığında fotoğrafın, yazdıkların ve günlük özetin Anthropic'e gönderilir. Sesle girişte konuşmanı tarayıcının kendi ses servisi yazıya çevirir. Barkod veya internette besin aradığında yalnızca barkod numarası ya da arama sözcüğün Open Food Facts'e gider.</p>
       <div class="row wrap"><button class="btn" data-act="export">Yedek indir</button><button class="btn" data-act="import">Yedek yükle</button><button class="btn danger" data-act="wipe">Tüm verileri sil</button></div>
       <input type="file" id="import-file" accept="application/json,.json" hidden></section></div>`;
 }
@@ -390,7 +390,7 @@ function drawSheet() {
   sheet.innerHTML = h`<div class="sheet">${body()}</div>`;
   if (draft.step === "activity") drawBurn();
   if (draft.step === "review") drawSum();
-  if (draft.step === "input" && draft.tab === "ara") drawFoods("");
+  if (draft.step === "input" && draft.tab === "ara") drawFoods(draft.q ?? "");
 }
 
 const busyStep = () => h`${sheetHead(draft.busyTitle)}<div class="busy"><div class="spin"></div><p>${draft.busyText}</p><button class="btn" data-act="cancel">Vazgeç</button></div>`;
@@ -412,7 +412,7 @@ const describeTab = () => h`
   <label>Ne yedin?<textarea id="desc" maxlength="1500" placeholder="Örn. 2 haşlanmış yumurta, 1 dilim peynir, yarım simit ve çay">${draft.text}</textarea></label>
   <div class="row">${SR && h`<button class="btn row" data-act="mic">${icon("mic")}<span>Sesle anlat</span></button>`}<button class="btn primary grow" data-act="analyze">Hesapla</button></div>`;
 const listTab = () => h`
-  <label>Besin ara<input id="food-q" type="search" autocomplete="off" placeholder="Örn. mercimek çorbası"></label><div id="food-list" class="stack"></div>
+  <label>Besin ara<input id="food-q" type="search" autocomplete="off" maxlength="80" placeholder="Örn. mercimek çorbası" value="${draft.q}"></label><div id="food-list" class="stack"></div>
   <button class="btn wide" data-act="blank">Kendi değerlerini gir</button>`;
 
 const barcodeTab = () => h`
@@ -504,17 +504,61 @@ function recentMeals() {
     return !seen.has(key) && seen.add(key);
   }).slice(0, 4);
 }
+const foodRow = (f, attr) => h`<li><button ${new Html(attr)}><span>${f.name}<br><span class="small muted">${f.unit}, ${n0(f.portion)} g</span></span><span class="num muted nowrap">${n0((f.kcal * f.portion) / 100)} kcal</span></button></li>`;
 function drawFoods(q) {
   const recents = q || draft.items.length ? [] : recentMeals();
   const foods = L.searchFoods(FOODS, q).slice(0, q ? 30 : 12);
-  const own = q ? L.searchFoods(ownFoods(), q).slice(0, 8) : [];
+  const mine = q ? L.searchFoods(state.customFoods, q).slice(0, 8) : [];
+  const own = q ? L.searchFoods(ownFoods(), q).filter((f) => !mine.some((m) => m.name === f.name)).slice(0, 8) : [];
+  const web = draft.web?.q === q.trim() ? draft.web : null, term = q.trim();
   $("#food-list").innerHTML = h`
     ${recents.length > 0 && h`<h3>Son öğünlerin</h3><ul class="foods">${recents.map((m) => h`<li><button data-again="${m.id}">
       <span class="clip">${m.items.map((i) => i.name).join(", ")}</span><span class="num muted nowrap">${n0(L.sumItems(m.items).kcal)} kcal</span></button></li>`)}</ul><h3>Besinler</h3>`}
-    ${own.length > 0 && h`<h3>Daha önce eklediklerin</h3><ul class="foods">${own.map((f) => h`<li><button data-own="${f.name}"><span>${f.name}<br><span class="small muted">${n0(f.grams)} g</span></span><span class="num muted nowrap">${n0(f.kcal)} kcal</span></button></li>`)}</ul>${foods.length > 0 && h`<h3>Besinler</h3>`}`}
-    ${foods.length ? h`<ul class="foods">${foods.map((f) => h`<li><button data-food="${FOODS.indexOf(f)}">
-      <span>${f.name}<br><span class="small muted">${f.unit}, ${f.portion} g</span></span><span class="num muted nowrap">${n0((f.kcal * f.portion) / 100)} kcal</span></button></li>`)}</ul>`
-      : !own.length && h`<p class="muted">Listede bulunamadı. Kendi değerlerini girebilirsin.</p>`}`;
+    ${mine.length > 0 && h`<h3>Listene eklediklerin</h3><ul class="foods">${mine.map((f) => foodRow(f, `data-cfood="${state.customFoods.indexOf(f)}"`))}</ul>`}
+    ${own.length > 0 && h`<h3>Daha önce eklediklerin</h3><ul class="foods">${own.map((f) => h`<li><button data-own="${f.name}"><span>${f.name}<br><span class="small muted">${n0(f.grams)} g</span></span><span class="num muted nowrap">${n0(f.kcal)} kcal</span></button></li>`)}</ul>`}
+    ${foods.length > 0 && h`${(mine.length > 0 || own.length > 0) && h`<h3>Besinler</h3>`}<ul class="foods">${foods.map((f) => foodRow(f, `data-food="${FOODS.indexOf(f)}"`))}</ul>`}
+    ${term.length >= 2 && !foods.length && !mine.length && !own.length && !web && h`<p class="muted">Listede "${term}" yok. İnternette arayabilirsin.</p>`}
+    ${web?.list && h`<h3>İnternetten bulunanlar</h3>${web.list.length
+      ? h`<p class="small muted">Open Food Facts kullanıcılarının girdiği paket bilgileri. Dokunduğun ürün listene kalıcı eklenir.</p>
+        <ul class="foods">${web.list.map((f, i) => h`<li><button data-web="${i}"><span>${f.name}<br><span class="small muted">100 g: ${n0(f.kcal)} kcal, ${fmt(f.protein)} g protein</span></span><span class="num muted nowrap">${n0((f.kcal * f.portion) / 100)} kcal<br><span class="small">${n0(f.portion)} g</span></span></button></li>`)}</ul>`
+      : h`<p class="muted">İnternette de besin değeri olan bir sonuç çıkmadı.${aiOn ? " Yapay zekâya hesaplatabilir" : ""} ya da kendi değerlerini girebilirsin.</p>`}`}
+    ${web?.error && h`<p class="error">${web.error}</p>`}
+    ${term.length >= 2 && h`<div class="row wrap">${!web?.list && h`<button class="btn ${!foods.length && !mine.length && "primary"}" data-act="web-search" ${web?.loading && "disabled"}>${web?.loading ? "Aranıyor…" : `"${term}" için internette ara`}</button>`}
+      ${aiOn && h`<button class="btn" data-act="ai-food">Yapay zekâya hesaplat</button>`}</div>`}`;
+}
+
+/** Open Food Facts metin araması; yalnızca arama sözcükleri gönderilir. */
+async function webSearch() {
+  const q = (draft.q ?? "").trim(), mine = draft;
+  if (q.length < 2) return;
+  mine.web = { q, loading: true };
+  drawFoods(mine.q);
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 15000);
+  try {
+    const url = `https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&langs=tr&page_size=24&fields=code,product_name,product_name_tr,brands,nutriments,serving_quantity`;
+    const res = await fetch(url, { signal: ctl.signal });
+    if (!res.ok) throw new Error(res.status === 429 ? "Çok sık arandı. Bir dakika sonra yeniden dene." : "Ürün veritabanı şu an yanıt vermiyor. Biraz sonra dene.");
+    const seen = new Set(), list = [];
+    for (const p of (await res.json()).hits ?? []) {
+      const f = fromProduct(p);
+      if (!f || f.kcal > 900 || seen.has(L.fold(f.name))) continue;
+      seen.add(L.fold(f.name));
+      list.push({ ...f, unit: f.portion === 100 ? "100 g" : "1 porsiyon" });
+    }
+    mine.web = { q, list: list.slice(0, 12) };
+  } catch (e) {
+    mine.web = { q, error: e.name === "AbortError" ? "Arama çok uzun sürdü. İnternet bağlantını kontrol et." : e.message === "Failed to fetch" ? "Ürün veritabanına ulaşılamadı. İnternet bağlantını kontrol et." : e.message };
+  } finally {
+    clearTimeout(timer);
+  }
+  if (draft === mine && $("#food-list")) drawFoods(mine.q);
+}
+/** İnternetten seçilen ürünü kalıcı listeye ekler (aynı adlı varsa günceller). */
+function keepFood(f) {
+  const food = { name: f.name, portion: f.portion, kcal: f.kcal, protein: f.protein, carbs: f.carbs, fat: f.fat, fiber: f.fiber ?? 0, unit: f.unit };
+  state.customFoods = [food, ...state.customFoods.filter((x) => L.fold(x.name) !== L.fold(f.name))].slice(0, 300);
+  save();
+  return food;
 }
 
 const CONFIDENCE = { dusuk: "Bu tahmin belirsiz, miktarları kontrol et.", orta: "Miktarları kontrol etmeni öneririz." };
@@ -801,6 +845,13 @@ const ACTS = {
   },
   mic: dictate,
   more() { Object.assign(draft, { step: "input", tab: "ara", text: "", image: undefined, error: null }); drawSheet(); },
+  "web-search": webSearch,
+  "ai-food"() {
+    const q = (draft.q ?? "").trim();
+    if (!q) return;
+    Object.assign(draft, { tab: "anlat", text: q.includes(" g") || /\d/.test(q) ? q : `1 porsiyon ${q}` });
+    analyze();
+  },
   blank() { draft.items.push({ name: "", grams: 100, kcal: 0, protein: 0, carbs: 0, fat: 0 }); draft.step = "review"; drawSheet(); },
   save: saveMeal,
   delete() { deleteMeal(draft.id); },
@@ -873,7 +924,7 @@ const ACTS = {
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
-  const { nav, act, edit, tab, food, again, rm, ask: question, idea, pick, own, goto, ptab, range: days, day: dayIndex, pview, water, glass } = b.dataset;
+  const { nav, act, edit, tab, food, again, rm, ask: question, idea, pick, own, goto, ptab, range: days, day: dayIndex, pview, water, glass, web, cfood } = b.dataset;
   if (pview) planTab = pview;
   if (nav === "ekle") openAdd();
   else if (nav) {
@@ -889,6 +940,12 @@ document.addEventListener("click", (e) => {
   else if (edit) openEdit(edit);
   else if (tab) { recog?.abort(); Object.assign(draft, { tab, error: null }); drawSheet(); }
   else if (food) { draft.items.push(L.fromFood(FOODS[food])); draft.step = "review"; drawSheet(); }
+  else if (cfood) { draft.items.push(L.fromFood(state.customFoods[cfood])); draft.step = "review"; drawSheet(); }
+  else if (web) {
+    draft.items.push(L.fromFood(keepFood(draft.web.list[web])));
+    Object.assign(draft, { step: "review", note: "Listene eklendi; bir dahaki sefere aramada doğrudan çıkar. Miktarı yediğin kadar değiştir." });
+    drawSheet();
+  }
   else if (again) { Object.assign(draft, { items: structuredClone(state.meals.find((m) => m.id === again).items), step: "review" }); drawSheet(); }
   else if (rm) { draft.items.splice(rm, 1); drawSheet(); }
   else if (question) ask(question);
@@ -918,7 +975,7 @@ document.addEventListener("click", (e) => {
 sheet.addEventListener("input", (e) => {
   const t = e.target, { d, k } = t.dataset;
   if (draft.step === "activity") return drawBurn();
-  if (t.id === "food-q") return drawFoods(t.value);
+  if (t.id === "food-q") { draft.q = t.value; return drawFoods(t.value); }
   if (t.id === "desc") return void (draft.text = t.value);
   if (d) {
     draft[d] = t.value;
@@ -958,6 +1015,7 @@ function cleanExtras(b) {
     activities: list(b.activities, (a) => isDay(a.date) && a.min > 0 && Number.isFinite(a.kcal)),
     measures: list(b.measures, (m) => isDay(m.date)),
     challenges: Object.fromEntries(Object.entries(b.challenges ?? {}).filter(([, c]) => isDay(c?.start) && Array.isArray(c.marks))),
+    customFoods: list(b.customFoods, (f) => typeof f?.name === "string" && f.portion > 0 && ["kcal", "protein", "carbs", "fat"].every((k) => Number.isFinite(f[k]))),
     plan: planOk ? b.plan : null, shopped: list(b.shopped, (x) => typeof x === "string"),
     layout: validLayout(b.layout), pantry: list(b.pantry, (x) => typeof x === "string").slice(0, 60), shopExtra: list(b.shopExtra, (x) => typeof x === "string"), chat: list(b.chat, (m) => typeof m.content === "string"),
   };
