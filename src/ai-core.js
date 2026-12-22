@@ -35,11 +35,13 @@ export const schemas = {
   analyze: z
     .object({
       image: z.string().max(5_500_000).regex(/^[A-Za-z0-9+/=]+$/).optional(),
+      // Aynı öğünün farklı açılardan çekilmiş en çok 3 fotoğrafı
+      images: z.array(z.string().max(3_000_000).regex(/^[A-Za-z0-9+/=]+$/)).max(3).optional(),
       text: text(1500).default(""),
       previous: z.array(itemIn).max(30).optional(),
       correction: text(500).optional(),
     })
-    .refine((v) => v.image || v.text),
+    .refine((v) => v.image || v.images?.length || v.text),
   suggest: z.object({ context: text(4000), pantry: text(500).default("") }),
   coach: z.object({
     context: text(6000),
@@ -124,9 +126,10 @@ export function createAI(client, model) {
     return response.parsed_output;
   }
 
-  async function analyzeMeal({ image, text: description, previous, correction }, signal) {
-    const content = [];
-    if (image) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: image } });
+  async function analyzeMeal({ image, images, text: description, previous, correction }, signal) {
+    const content = [], photos = images?.length ? images : image ? [image] : [];
+    for (const data of photos) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data } });
+    if (photos.length > 1) content.push({ type: "text", text: `Bu ${photos.length} fotoğraf aynı öğünü farklı açılardan gösteriyor. Aynı yiyeceği iki kez sayma.` });
     content.push({ type: "text", text: description ? `Öğün açıklaması: ${description}` : "Bu fotoğraftaki öğünü analiz et." });
     if (correction) {
       content.push({

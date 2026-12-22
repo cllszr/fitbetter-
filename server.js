@@ -20,7 +20,7 @@ app.use((_req, res, next) => {
   next();
 });
 app.use(express.static(path.join(here, "public")));
-app.use("/api", express.json({ limit: "6mb" }));
+app.use("/api", express.json({ limit: "12mb" }));
 
 app.get("/api/status", (_req, res) => res.json({ ai: aiConfigured() }));
 

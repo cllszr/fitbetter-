@@ -208,3 +208,23 @@ summary { cursor: pointer; min-height: 32px; font-weight: 600; }
 .foods .end { text-align: right; }
 input[type=date] { min-width: 0; -webkit-appearance: none; appearance: none; }
 label > .small { font-weight: 400; }
+
+/* Çoklu fotoğraf, his seçimi, gün özeti, seri rozetleri */
+.shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.shots.one { grid-template-columns: 1fr; }
+.shots > div { position: relative; }
+.shots img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; display: block; }
+.shots.one img { aspect-ratio: auto; max-height: 170px; }
+.shots .icon { position: absolute; top: 4px; right: 4px; background: var(--surface); border-radius: 50%; }
+fieldset.feel { border: 0; margin: 0; padding: 0; }
+fieldset.feel legend { font-weight: 600; font-size: .92rem; margin-bottom: 6px; padding: 0; }
+.chips [aria-pressed=true], .btn[aria-pressed=true] { background: var(--brand); color: var(--on-brand); border-color: transparent; }
+ul.review { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+ul.review li { display: flex; gap: 8px; align-items: flex-start; }
+ul.review .i { width: 20px; height: 20px; flex: none; margin-top: 1px; }
+ul.review li.ok { color: inherit; }
+ul.review li.ok .i { color: var(--ok); }
+ul.review li.miss .i { color: var(--muted); }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.badge { display: inline-flex; align-items: center; gap: 4px; background: var(--sunk); border-radius: 20px; padding: 4px 10px; font-size: .85rem; }
+.badge .i { width: 14px; height: 14px; color: var(--ok); }

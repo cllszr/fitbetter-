@@ -51,6 +51,7 @@ Anahtar yalnızca o cihazın tarayıcısında durur. **API anahtarını asla kod
 | `public/plan.js` | Haftalık plan, hareket, meydan okuma, barkod ve hatırlatıcı hesapları |
 | `public/meals.js`, `recipes.js` | Hazır öğünler, tarifler, öğün düzeni (ana/ara öğün sayısı) ve günlük öneriler |
 | `public/body.js` | Kilo ve beden ölçülerinin geçmişi |
+| `public/insights.js` | Tokluk puanı, gün sonu özeti, haftalık analiz, seri hedefi ve favoriler |
 | `public/pantry.js` | Eldeki malzemelerle tarif eşleştirme ve alışveriş listesine ekleme |
 | `public/foods.js` | Besin listesi (yaklaşık değerler); bulunmayanlar Open Food Facts aramasından kişisel listeye eklenir |
 | `test/` | Testler: `npm test` |
